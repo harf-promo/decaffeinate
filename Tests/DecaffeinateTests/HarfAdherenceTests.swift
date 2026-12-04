@@ -34,6 +34,8 @@ final class HarfAdherenceTests: XCTestCase {
         static let offLadderDuration = 0
         /// Motion not gated on Reduce Motion.
         static let ungatedMotion = 0
+        /// Raw non-zero spacing or padding literals bypassing `Space.*` tokens.
+        static let rawSpacingOrPaddingLiteral = 0
     }
 
     /// The only legal type sizes: 16 x 1.25^n, plus the named 12px half-rung.
@@ -146,6 +148,32 @@ final class HarfAdherenceTests: XCTestCase {
                 || line.contains(".transition(")
         }
         assertLedger(hits, equals: Ledger.ungatedMotion, rule: "motion not gated on Reduce Motion")
+    }
+
+    // MARK: - Spacing
+
+    /// Every non-zero spacing or padding value under `Views/` uses a `Space.*`
+    /// token rather than a raw numeric literal. `0` (flush / hairline-separated)
+    /// and unparameterized `.padding(.horizontal)` are permitted.
+    func testEverySpacingAndPaddingUsesSpaceTokens() throws {
+        let hits = try SourceScanner.scanRawSpacingLiterals(under: "Views")
+        assertLedger(
+            hits, equals: Ledger.rawSpacingOrPaddingLiteral,
+            rule: "raw spacing/padding literal bypassing Space.*")
+    }
+
+    /// `Space` tokens stay pinned to the Harf √2 ladder plus the two codified
+    /// sub-grid optical offsets (`hairline = 1`, `micro = 2`).
+    func testSpaceTokensMatchSanctionedLadder() {
+        XCTAssertEqual(Space.hairline, 1)
+        XCTAssertEqual(Space.micro, 2)
+        XCTAssertEqual(
+            [
+                Space.s1, Space.s2, Space.s3, Space.s4, Space.s5,
+                Space.s6, Space.s7, Space.s8, Space.s9,
+            ],
+            [4, 8, 12, 16, 24, 32, 48, 64, 96]
+        )
     }
 
     // MARK: - Helpers

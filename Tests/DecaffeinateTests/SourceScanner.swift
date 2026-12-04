@@ -213,6 +213,79 @@ enum SourceScanner {
         return values
     }
 
+    /// Scans `subpath` for raw non-zero numeric literals in `.padding(...)`
+    /// calls or `spacing:` / `rowGap` / `contentInset` assignments that bypass
+    /// `Space.*` tokens.
+    static func scanRawSpacingLiterals(
+        under subpath: String,
+        skippingFiles skipped: Set<String> = []
+    ) throws -> [Hit] {
+        var hits: [Hit] = []
+        for file in try files(under: subpath) where !skipped.contains(file.name) {
+            hits.append(contentsOf: rawSpacingLiteralHits(in: file))
+        }
+        return hits
+    }
+
+    /// Raw non-zero spacing/padding literal hits in a single `SourceFile`.
+    static func rawSpacingLiteralHits(in file: SourceFile) -> [Hit] {
+        let paddingHits = callSpans(in: file, matching: ["padding("]) { span in
+            numberLiterals(in: span).contains { $0 != 0 }
+        }
+        var propertyHits: [Hit] = []
+        for (index, line) in file.lines.enumerated() {
+            let code = stripLineComment(from: line)
+            guard !code.isEmpty else { continue }
+            if indirectSpacingLiterals(in: code).contains(where: { $0 != 0 }) {
+                propertyHits.append(Hit(anchor: file.anchor(index + 1), line: line))
+            }
+        }
+        return paddingHits + propertyHits
+    }
+
+    /// Numeric literals assigned to a spacing/inset property or parameter on `line`
+    /// (for example `spacing: 4`, `rowGap: 6`, `contentInset: 14`).
+    static func indirectSpacingLiterals(in line: String) -> [Double] {
+        let code = stripLineComment(from: line)
+        var values: [Double] = []
+        var index = code.startIndex
+
+        while index < code.endIndex {
+            let character = code[index]
+            if character == "\"" {
+                index = skipStringLiteral(in: code, from: index)
+                continue
+            }
+            guard character.isLetter || character == "_" else {
+                index = code.index(after: index)
+                continue
+            }
+            let identStart = index
+            while index < code.endIndex,
+                code[index].isLetter || code[index].isNumber || code[index] == "_"
+            {
+                index = code.index(after: index)
+            }
+            let identifier = String(code[identStart..<index])
+            guard spacingPropertyNames.contains(identifier.lowercased()) else { continue }
+
+            var afterIdent = index
+            while afterIdent < code.endIndex, code[afterIdent].isWhitespace {
+                afterIdent = code.index(after: afterIdent)
+            }
+            guard afterIdent < code.endIndex,
+                code[afterIdent] == ":" || code[afterIdent] == "="
+            else { continue }
+
+            let valueStart = code.index(after: afterIdent)
+            let valueEnd = expressionEnd(in: code, from: valueStart)
+            let slice = String(code[valueStart..<valueEnd])
+            values.append(contentsOf: numberLiterals(in: slice))
+            index = valueEnd
+        }
+        return values
+    }
+
     /// True when a `font(...)` call span names a raw SwiftUI semantic text style
     /// (`.caption`, `.caption2`, `.body`, `.headline`, etc.) rather than a `HarfFont`
     /// token or `.system(size: ...)`.
@@ -261,6 +334,10 @@ enum SourceScanner {
     private static let semanticFontStyles: [String] = [
         ".largeTitle", ".title", ".title2", ".title3", ".headline", ".subheadline",
         ".body", ".callout", ".footnote", ".caption", ".caption2",
+    ]
+
+    private static let spacingPropertyNames: Set<String> = [
+        "spacing", "rowgap", "contentinset",
     ]
 
     private static let fontSizePropertyNames: Set<String> = [

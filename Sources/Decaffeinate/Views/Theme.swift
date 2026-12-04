@@ -67,8 +67,8 @@ extension Theme {
         rowMinHeight: 46,
         usesCards: true,
         cardRadius: Radius.card,
-        rowGap: 6,
-        contentInset: 14,
+        rowGap: Space.s2,
+        contentInset: Space.s4,
         headlineSize: 16
     )
 

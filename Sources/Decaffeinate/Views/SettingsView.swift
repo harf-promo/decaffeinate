@@ -27,7 +27,7 @@ struct SettingsView: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: Space.hairline) {
             sidebarLabel(L10n.localized("Settings"))
             ForEach([SettingsPane.general, .notifications, .schedule, .automation, .freshness]) {
                 sidebarRow($0)
@@ -47,7 +47,7 @@ struct SettingsView: View {
         Text(text)
             .font(HarfFont.eyebrow)
             .foregroundStyle(theme.ink4)
-            .padding(.horizontal, Space.s2).padding(.bottom, 2)
+            .padding(.horizontal, Space.s2).padding(.bottom, Space.micro)
     }
 
     private func sidebarRow(_ item: SettingsPane) -> some View {
@@ -63,7 +63,7 @@ struct SettingsView: View {
                     .foregroundStyle(selected ? Color.accentText : theme.ink1)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, Space.s2).padding(.vertical, 7)
+            .padding(.horizontal, Space.s2).padding(.vertical, Space.s2)
             .background(
                 RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                     .fill(selected ? Color.harfGreen.opacity(0.18) : Color.clear)
@@ -123,7 +123,7 @@ private struct GeneralSettings: View {
     var body: some View {
         Form {
             Section {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: Space.s1) {
                     Text(L10n.localized("Decaffeinate makes your idle Mac sleep."))
                         .font(.system(size: 13, weight: .semibold))
                     Text(
@@ -544,7 +544,7 @@ private struct AutomationSettings: View {
                 } else {
                     ForEach(rules.rules) { rule in
                         HStack {
-                            VStack(alignment: .leading, spacing: 1) {
+                            VStack(alignment: .leading, spacing: Space.hairline) {
                                 Text(rule.displayName)
                                 Text(rule.bundleIdentifier ?? rule.processName)
                                     .font(HarfFont.caption).foregroundStyle(Color.ink3)
@@ -802,11 +802,11 @@ private struct FreshnessSettings: View {
     }
 
     private func stateCard(_ title: String, _ body: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Space.micro) {
             Text(title).font(HarfFont.bodyMedium).foregroundStyle(Color.ink1)
             Text(body).settingsCaption()
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, Space.micro)
     }
 }
 
@@ -875,7 +875,7 @@ private struct HistorySettings: View {
                                 HStack(spacing: Space.s2) {
                                     Image(systemName: event.onBattery ? "battery.50" : "powerplug")
                                         .foregroundStyle(Color.ink3).frame(width: 18)
-                                    VStack(alignment: .leading, spacing: 1) {
+                                    VStack(alignment: .leading, spacing: Space.hairline) {
                                         Text(SleepEvent.localizedReason(event.reason))
                                             .foregroundStyle(Color.ink1).lineLimit(1)
                                         Text(
@@ -923,7 +923,7 @@ private struct HistorySettings: View {
                         ) { history.clear() }
                     }
                 }
-                .padding(8)
+                .padding(Space.s2)
             }
         }
     }
@@ -960,7 +960,7 @@ private struct AboutView: View {
             // Quiet discoverability line — the app's 4 Shortcuts/Siri intents
             // (Sleep Now, what's keeping it awake, keep awake, stop) otherwise
             // have no in-app mention at all. A fact, not a marketing banner.
-            VStack(spacing: 2) {
+            VStack(spacing: Space.micro) {
                 Text(L10n.localized("Works with Shortcuts & Siri"))
                     .font(HarfFont.caption).foregroundStyle(Color.ink2)
                 Text(
@@ -1016,7 +1016,7 @@ private struct AboutView: View {
                 Button(L10n.localized("Check for Updates…")) {
                     updater.checkForUpdatesUserInitiated()
                 }
-                .padding(.top, 2)
+                .padding(.top, Space.micro)
             }
         case .checking:
             HStack(spacing: Space.s2) {
@@ -1036,7 +1036,7 @@ private struct AboutView: View {
                 Button(L10n.localized("Check for Updates…")) {
                     updater.checkForUpdatesUserInitiated()
                 }
-                .padding(.top, 2)
+                .padding(.top, Space.micro)
             }
         case .updateAvailable:
             VStack(spacing: Space.s1) {
@@ -1046,7 +1046,7 @@ private struct AboutView: View {
                     } ?? L10n.localized("Update available"),
                     variant: .warning, dot: true)
                 Button(L10n.localized("Install Update…")) { updater.checkForUpdatesUserInitiated() }
-                    .padding(.top, 2)
+                    .padding(.top, Space.micro)
             }
         case .failed(let reason):
             VStack(spacing: Space.s1) {
@@ -1060,7 +1060,7 @@ private struct AboutView: View {
                     Button(L10n.localized("Try Again")) { updater.checkForUpdatesUserInitiated() }
                     Button(L10n.localized("Open Releases")) { updater.openReleases() }
                 }
-                .padding(.top, 2)
+                .padding(.top, Space.micro)
             }
         }
     }
