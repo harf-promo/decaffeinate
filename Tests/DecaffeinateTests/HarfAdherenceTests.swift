@@ -31,9 +31,9 @@ final class HarfAdherenceTests: XCTestCase {
         /// System `.secondary` foregrounds bypassing `Color.ink*` tokens.
         static let secondaryForegroundStyle = 4
         /// Animation durations off the x2 motion ladder.
-        static let offLadderDuration = 4
+        static let offLadderDuration = 0
         /// Motion not gated on Reduce Motion.
-        static let ungatedMotion = 9
+        static let ungatedMotion = 0
     }
 
     /// The only legal type sizes: 16 x 1.25^n, plus the named 12px half-rung.
@@ -135,9 +135,13 @@ final class HarfAdherenceTests: XCTestCase {
     ///
     /// Counted, not banned: motion is legitimate, and the fix is to route it
     /// through the shared reduce-motion-aware modifier rather than to delete it.
-    /// A site counts as gated once it no longer names a raw SwiftUI animation.
+    /// `HarfMotion.swift` is the sole exempt file under `Views`: it owns the
+    /// `@Environment(\.accessibilityReduceMotion)` wrappers that invoke SwiftUI's
+    /// raw animation and transition primitives. See `docs/DESIGN.md` §3.
     func testEveryAnimationIsGatedOnReduceMotion() throws {
-        let hits = try SourceScanner.scan(under: "Views") { line in
+        let hits = try SourceScanner.scan(
+            under: "Views", skippingFiles: ["HarfMotion.swift"]
+        ) { line in
             line.contains(".animation(") || line.contains("withAnimation(")
                 || line.contains(".transition(")
         }

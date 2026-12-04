@@ -21,6 +21,7 @@ struct OnboardingView: View {
     /// uses this to also capture the notification-choice panel.
     var initialPage: Int = 0
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var page: Int
     /// Defaults to on: a background utility that isn't offered launch-at-login
     /// up front silently stops working after the next restart. The user can
@@ -65,11 +66,7 @@ struct OnboardingView: View {
                 }
             }
             .id(page)
-            .transition(
-                .asymmetric(
-                    insertion: .move(edge: .trailing).combined(with: .opacity),
-                    removal: .move(edge: .leading).combined(with: .opacity))
-            )
+            .harfTransition(.slideLeading)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .clipped()
             .accessibilityValue("Step \(page + 1) of \(panels.count)")
@@ -91,7 +88,7 @@ struct OnboardingView: View {
 
                 if !isLastPage {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) { page += 1 }
+                        HarfMotion.perform(reduceMotion: reduceMotion) { page += 1 }
                     } label: {
                         HStack(spacing: Space.s2) {
                             Text(L10n.localized("Next"))
