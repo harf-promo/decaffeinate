@@ -23,8 +23,13 @@ final class HarfAdherenceTests: XCTestCase {
         static let continuousCornerStyle = 12
         /// Resting shadows. Harf's structure is hairlines.
         static let restingShadow = 0
-        /// Font sizes off the 5/4 type ladder.
-        static let offLadderFontSize = 28
+        /// Font sizes off the 5/4 type ladder (including multiline calls and
+        /// indirect font-size properties such as `Theme.nightcap.headlineSize`).
+        static let offLadderFontSize = 30
+        /// Raw SwiftUI semantic font modifiers (`.font(.caption)`, bare `font(.caption)`).
+        static let rawSemanticFont = 16
+        /// System `.secondary` foregrounds bypassing `Color.ink*` tokens.
+        static let secondaryForegroundStyle = 4
         /// Animation durations off the x2 motion ladder.
         static let offLadderDuration = 4
         /// Motion not gated on Reduce Motion.
@@ -69,17 +74,51 @@ final class HarfAdherenceTests: XCTestCase {
 
     /// Every font size sits on the 5/4 ladder.
     ///
-    /// The whole line is scanned, not just the leading argument: the compact
-    /// button writes its size as `compact ? 12 : 14`, and a gate that read only
-    /// the first token would score that illegal 14 as compliant.
+    /// Scans balanced `scaledFont(...)` and `system(size:...)` call spans across
+    /// line breaks (so wrapped expressions like `compact ? 12 : 14` cannot slip
+    /// between lines), plus indirect font-size properties such as
+    /// `Theme.nightcap.headlineSize`.
     func testEveryFontSizeIsOnTheTypeLadder() throws {
-        let hits = try SourceScanner.scan(under: "Views") { line in
-            let sized = line.contains("scaledFont(") || line.contains("system(size:")
-            guard sized else { return false }
-            let sizes = SourceScanner.integerLiterals(in: line)
-            return sizes.contains { !Self.typeLadder.contains($0) }
+        let callHits = try SourceScanner.scanCallSpans(
+            under: "Views", matching: ["scaledFont(", "system("]
+        ) { span in
+            guard span.hasPrefix("scaledFont(") || span.contains("size:") else { return false }
+            return SourceScanner.integerLiterals(in: span).contains {
+                !Self.typeLadder.contains($0)
+            }
         }
-        assertLedger(hits, equals: Ledger.offLadderFontSize, rule: "font size off the 5/4 ladder")
+        let indirectHits = try SourceScanner.scanIndirectFontSizes(under: "Views") { sizes in
+            sizes.contains { !Self.typeLadder.contains($0) }
+        }
+        assertLedger(
+            callHits + indirectHits, equals: Ledger.offLadderFontSize,
+            rule: "font size off the 5/4 ladder")
+    }
+
+    /// Views use `HarfFont` or `scaledFont(...)` rather than raw SwiftUI semantic
+    /// styles (`.font(.caption)`, `.font(.caption2)`, or bare `font(.caption)`
+    /// inside `View` extensions).
+    func testNoRawSemanticSwiftUIFonts() throws {
+        let hits = try SourceScanner.scanCallSpans(under: "Views", matching: ["font("]) {
+            SourceScanner.isSemanticFontCall($0)
+        }
+        assertLedger(
+            hits, equals: Ledger.rawSemanticFont,
+            rule: "raw semantic SwiftUI font bypassing HarfFont")
+    }
+
+    // MARK: - Color
+
+    /// Views use `Color.ink*` tokens rather than SwiftUI's `.foregroundStyle(.secondary)`.
+    func testNoSecondaryForegroundStyle() throws {
+        let hits = try SourceScanner.scanCallSpans(
+            under: "Views", matching: ["foregroundStyle("]
+        ) {
+            SourceScanner.usesSecondaryForegroundStyle($0)
+        }
+        assertLedger(
+            hits, equals: Ledger.secondaryForegroundStyle,
+            rule: ".foregroundStyle(.secondary) bypassing Color.ink*")
     }
 
     // MARK: - Motion
