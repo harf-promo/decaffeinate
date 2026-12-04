@@ -79,13 +79,14 @@ app. Each tick:
 Steps 1–4 are cheap and in-process (no subprocesses, no polling of external
 tools), so the tick is fast and safe to run every second.
 
-**Known inaccuracy, being fixed.** This document used to claim provenance
-resolution was lazy and "never runs in the tick". It does: `AppState.tick()`
-reaches it through `updateSessionTracking`, `computeGroupedSystemBlockers`,
-`sessionKey(for:)`, `isAgentSession`, `activeHoldingCount` and `rowTitle`, so a
-parent-chain walk plus `argv` and `cwd` reads happen per holder every cache TTL,
-continuously. The performance phase moves it off the tick; until then this note
-stands so the document does not assert something the code contradicts.
+Provenance resolution is decoupled from the synchronous 1 Hz tick:
+`AppState.tick()` reads only pre-resolved snapshots via
+`ProcessProvenanceResolver.cachedProvenance(for:)` and schedules off-actor
+refreshes via `scheduleRefresh(for:onUpdate:)`. Parent-chain walks and
+`libproc`/`sysctl` reads run in a detached utility task, cache entries are
+keyed by `(pid, startTime)` (defeating PID reuse) with a 5 s TTL, steady-state
+confirmations skip re-walking when `(pid, startTime)` is unchanged, and updates
+recompute provenance-dependent rows when they land back on the main actor.
 
 ## Engine map
 

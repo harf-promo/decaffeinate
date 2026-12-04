@@ -120,10 +120,33 @@ protocol SystemStateReading {
 
 @MainActor
 protocol ProcessProvenanceResolving {
-    /// Resolve where a holder pid came from (terminal / agent / project). Lazy &
-    /// cached; safe on row-expand / first-seen. Nil when the process is gone or
-    /// nothing could be read (never throws, never traps).
+    /// Resolve where a holder pid came from (terminal / agent / project).
+    /// Synchronous resolve-and-cache (used by CLI / on-demand callers). Nil
+    /// when the process is gone or nothing could be read (never throws, never
+    /// traps).
     func provenance(for pid: pid_t) -> ProcessProvenance?
+
+    /// Non-blocking cache lookup for the 1 Hz tick and SwiftUI views. Must
+    /// never perform `libproc` / `sysctl` calls on the calling actor.
+    func cachedProvenance(for pid: pid_t) -> ProcessProvenance?
+
+    /// Schedule off-actor provenance resolution for the given active PIDs.
+    /// Invokes `onUpdate` on the main actor when cached entries are added,
+    /// replaced (e.g. PID reuse), or evicted (process exited).
+    func scheduleRefresh(for pids: Set<pid_t>, onUpdate: @escaping @MainActor () -> Void)
+
+    /// Cancel any in-flight off-actor refreshes (called on app shutdown).
+    func cancelPendingRefreshes()
+}
+
+extension ProcessProvenanceResolving {
+    func cachedProvenance(for pid: pid_t) -> ProcessProvenance? {
+        provenance(for: pid)
+    }
+
+    func scheduleRefresh(for pids: Set<pid_t>, onUpdate: @escaping @MainActor () -> Void) {}
+
+    func cancelPendingRefreshes() {}
 }
 
 // MARK: - Phase B spike (docs/PHASE-B-SPIKE.md) — not wired into the app
