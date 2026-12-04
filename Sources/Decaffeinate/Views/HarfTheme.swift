@@ -262,8 +262,8 @@ private struct HarfButtonBody: View {
             .clipShape(RoundedRectangle(cornerRadius: Radius.control))
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.1), value: hovering)
-            .animation(.easeOut(duration: 0.05), value: configuration.isPressed)
+            .harfAnimation(HarfMotion.hover, value: hovering)
+            .harfAnimation(HarfMotion.press, value: configuration.isPressed)
             .opacity(enabled ? 1 : 0.55)
     }
 

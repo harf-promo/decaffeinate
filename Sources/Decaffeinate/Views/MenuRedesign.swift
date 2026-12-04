@@ -364,6 +364,7 @@ private struct RDActiveControls: View {
 // ── The list: one section label + the blocker rows ──
 private struct RDList: View {
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var appState: AppState
     @State private var showExplainer = false
     @State private var didAutoShow = false
@@ -420,7 +421,7 @@ private struct RDList: View {
                 .lineLimit(2)
             Spacer()
             Button {
-                withAnimation(.easeInOut(duration: 0.15)) { showExplainer.toggle() }
+                HarfMotion.perform(reduceMotion: reduceMotion) { showExplainer.toggle() }
             } label: {
                 Image(systemName: "info.circle").scaledFont(12, relativeTo: .caption)
             }
@@ -506,7 +507,7 @@ private struct RDList: View {
         let folded = list.count - visible.count
         if folded > 0 {
             foldRow(count: folded) {
-                withAnimation(.easeInOut(duration: 0.15)) { showAllHolders = true }
+                HarfMotion.perform(reduceMotion: reduceMotion) { showAllHolders = true }
             }
         }
     }
@@ -552,7 +553,7 @@ private struct RDList: View {
     /// collapsed instead of matching the primary section's visual weight.
     private var othersDisclosure: some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.15)) { showOthers.toggle() }
+            HarfMotion.perform(reduceMotion: reduceMotion) { showOthers.toggle() }
         } label: {
             HStack {
                 Image(systemName: showOthers ? "chevron.down" : "chevron.right")
@@ -614,6 +615,7 @@ private struct RDSectionLabel: View {
 // ── One blocker row: icon · name + tag · two-tone context · (pending) 2 buttons ──
 private struct RDRow: View {
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let group: HoldGroup
     var pending: Bool = false
     @EnvironmentObject var appState: AppState
@@ -716,7 +718,9 @@ private struct RDRow: View {
         .frame(minHeight: pending ? nil : theme.rowMinHeight, alignment: .top)
         .contentShape(Rectangle())
         .onTapGesture {
-            if !pending { withAnimation(.easeInOut(duration: 0.15)) { showDetails.toggle() } }
+            if !pending {
+                HarfMotion.perform(reduceMotion: reduceMotion) { showDetails.toggle() }
+            }
         }
         .accessibilityHint(
             pending
@@ -1115,7 +1119,7 @@ private struct RDButtonBody: View {
             )
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.1), value: hovering)
+            .harfAnimation(HarfMotion.hover, value: hovering)
             .opacity(enabled ? 1 : 0.55)
     }
 
