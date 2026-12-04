@@ -86,10 +86,12 @@ Defined in `Sources/Decaffeinate/Views/HarfTheme.swift:12-85`:
 
 ### 1.3 Spacing Ladder
 
-`enum Space` (`HarfTheme.swift:100-110`) defines the nine-step spacing scale in
-points:
+`enum Space` (`HarfTheme.swift:100-112`) defines the nine-step spacing scale in
+points, plus two codified sub-grid optical-offset tokens for hairline/baseline
+nudges and compact tag/pill padding:
 
-`4 (s1) · 8 (s2) · 12 (s3) · 16 (s4) · 24 (s5) · 32 (s6) · 48 (s7) · 64 (s8) · 96 (s9)`
+- **Sub-grid optical offsets:** `1 (hairline) · 2 (micro)`
+- **Nine-step ladder:** `4 (s1) · 8 (s2) · 12 (s3) · 16 (s4) · 24 (s5) · 32 (s6) · 48 (s7) · 64 (s8) · 96 (s9)`
 
 Shared component geometry that crosses views lives in `enum Metrics`
 (`Metrics.rowIcon = 26`, `HarfTheme.swift:126-129`), and canonical window/capture

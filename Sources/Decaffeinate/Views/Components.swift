@@ -8,7 +8,7 @@ struct Chip: View {
     var tint: Color = .ink3
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: Space.s1) {
             if let systemImage {
                 Image(systemName: systemImage)
                     .imageScale(.small)
@@ -18,7 +18,7 @@ struct Chip: View {
         .scaledFont(12, relativeTo: .caption2)
         .foregroundStyle(tint)
         .padding(.horizontal, Space.s2)
-        .padding(.vertical, 2)
+        .padding(.vertical, Space.micro)
         .overlay(
             RoundedRectangle(cornerRadius: Radius.soft)
                 .stroke(tint.opacity(0.35), lineWidth: 1))
@@ -77,7 +77,7 @@ struct AssertionDetailView: View {
         let provenance = appState.provenance(for: assertion.pid)
         VStack(alignment: .leading, spacing: Space.s2) {
             if !reason.resourceLabels.isEmpty {
-                HStack(spacing: 6) {
+                HStack(spacing: Space.s2) {
                     ForEach(reason.resourceLabels, id: \.self) { label in
                         Chip(systemImage: resourceIcon(label), text: label, tint: .info)
                     }
@@ -132,7 +132,7 @@ struct AssertionDetailView: View {
         Button {
             showTechnical.toggle()
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: Space.s1) {
                 Image(systemName: showTechnical ? "chevron.down" : "chevron.right")
                     .scaledFont(10, weight: .semibold, relativeTo: .caption2)
                 Text(L10n.localized("Technical details"))

@@ -95,9 +95,12 @@ extension NSColor {
 }
 
 // =====================================================================
-// Spacing — strict √2 ladder (4 · 8 · 12 · 16 · 24 · 32 · 48 · 64 · 96).
+// Spacing — strict √2 ladder (4 · 8 · 12 · 16 · 24 · 32 · 48 · 64 · 96),
+// plus two sub-grid optical offsets (1 · 2) for baseline nudges and pills.
 // =====================================================================
 enum Space {
+    static let hairline: CGFloat = 1
+    static let micro: CGFloat = 2
     static let s1: CGFloat = 4
     static let s2: CGFloat = 8
     static let s3: CGFloat = 12
@@ -279,9 +282,9 @@ private struct HarfButtonBody: View {
     private var padH: CGFloat { size == .small ? Space.s3 : Space.s4 }
     private var padV: CGFloat {
         switch size {
-        case .small: return 6
-        case .regular: return 9
-        case .large: return 11
+        case .small: return Space.s1
+        case .regular: return Space.s2
+        case .large: return Space.s3
         }
     }
 
@@ -331,7 +334,7 @@ struct HarfPill: View {
         }
         .font(HarfFont.eyebrow)
         .padding(.horizontal, Space.s2)
-        .padding(.vertical, 2)
+        .padding(.vertical, Space.micro)
         .foregroundStyle(fg)
         .background(bg)
         .overlay(Capsule().stroke(border, lineWidth: border == .clear ? 0 : 1))

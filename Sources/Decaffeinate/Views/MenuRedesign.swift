@@ -77,8 +77,8 @@ private struct RDHeader: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: Space.s3) {
                 DecaffeinateMark(size: 32)
-                    .padding(.top, 1)
-                VStack(alignment: .leading, spacing: 3) {
+                    .padding(.top, Space.hairline)
+                VStack(alignment: .leading, spacing: Space.s1) {
                     Text(appState.headline)
                         .scaledFont(theme.headlineSize, weight: .semibold, relativeTo: .title2)
                         .foregroundStyle(theme.ink1)
@@ -669,9 +669,9 @@ private struct RDRow: View {
 
     private var content: some View {
         HStack(alignment: .top, spacing: Space.s3) {
-            rowIcon.padding(.top, 1)
+            rowIcon.padding(.top, Space.hairline)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: Space.s1) {
                 HStack(spacing: Space.s2) {
                     Text(titleText)
                         .scaledFont(13, weight: .semibold, relativeTo: .callout)
@@ -685,7 +685,7 @@ private struct RDRow: View {
                 // so a screen-only row never shows a spurious "won't sleep" warning.
                 if !pending, assertion.blocksSystemSleep {
                     let v = appState.rowVerdict(for: assertion)
-                    HStack(spacing: 4) {
+                    HStack(spacing: Space.s1) {
                         Image(systemName: v.glyph)
                             .scaledFont(12, weight: .medium, relativeTo: .caption2)
                             .foregroundStyle(v.tone.color(theme))
@@ -696,7 +696,7 @@ private struct RDRow: View {
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel(v.text)
-                    .padding(.top, 1)
+                    .padding(.top, Space.hairline)
                 }
                 if pending { approvalButtons.padding(.top, Space.s1) }
                 if !pending, appState.shouldOfferWatch(for: assertion) { watchOffer }
@@ -1112,7 +1112,7 @@ private struct RDButtonBody: View {
             )
             .lineLimit(1)
             .padding(.horizontal, compact ? Space.s3 : Space.s4)
-            .padding(.vertical, compact ? 6 : 9)
+            .padding(.vertical, compact ? Space.s1 : Space.s2)
             .foregroundStyle(fg)
             .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(bg))
             .overlay(

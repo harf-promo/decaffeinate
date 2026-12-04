@@ -82,7 +82,7 @@ struct ClamshellAssistantBody: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Space.s1) {
             Label(L10n.localized("Use with lid closed"), systemImage: "laptopcomputer")
                 .scaledFont(16, weight: .semibold, relativeTo: .title3)
                 .foregroundStyle(theme.ink1)

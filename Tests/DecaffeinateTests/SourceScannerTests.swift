@@ -178,4 +178,41 @@ final class SourceScannerTests: XCTestCase {
             ]
         )
     }
+
+    func testRawSpacingLiteralScanCatchesPaddingAndSpacingLiterals() {
+        let file = SourceScanner.SourceFile(
+            relativePath: "Views/SpacingSample.swift",
+            lines: [
+                "// .padding(8) and spacing: 6 in comments must be ignored",
+                "struct SpacingSample: View {",
+                "    var body: some View {",
+                "        VStack(alignment: .leading, spacing: 3) {",
+                "            HStack(spacing: 0) { EmptyView() }",
+                "            HStack(spacing: Space.s2) { EmptyView() }",
+                "            Text(\"a\").padding(8)",
+                "            Text(\"b\").padding(",
+                "                .vertical, compact ? 6 : 9",
+                "            )",
+                "            Text(\"c\").padding(.horizontal)",
+                "            Text(\"d\").padding(.top, theme.usesCards ? 0 : Space.s2)",
+                "        }",
+                "    }",
+                "    static let config = (rowGap: 6, contentInset: 14)",
+                "    static let compliant = (rowGap: Space.s2, contentInset: Space.s4)",
+                "}",
+            ]
+        )
+
+        let hits = SourceScanner.rawSpacingLiteralHits(in: file)
+
+        XCTAssertEqual(
+            hits.map(\.anchor),
+            [
+                "Views/SpacingSample.swift:7",
+                "Views/SpacingSample.swift:8",
+                "Views/SpacingSample.swift:4",
+                "Views/SpacingSample.swift:15",
+            ]
+        )
+    }
 }
