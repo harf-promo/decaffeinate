@@ -44,8 +44,9 @@ extension Color {
     static let harfGreen = Color(hex: 0x7EAE3C)
     static let greenHover = Color(hex: 0x6F9B32)
     static let greenPress = Color(hex: 0x5A8228)
-    /// green-900 — the only green legible as text on paper.
-    static let accentText = Color(hex: 0x3D5A14)
+    /// Green text legible on paper — green-900 in light mode, lifted sage-lime
+    /// in dark mode so it meets WCAG AA on every paper surface and tinted selection.
+    static let accentText = Color(light: 0x3D5A14, dark: 0x9BC952)
     /// grey-900 — the ONLY legal foreground on a green field (never theme-flips).
     static let onGreen = Color(hex: 0x1A1B1D)
 
