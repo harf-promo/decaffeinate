@@ -50,6 +50,9 @@ struct SettingsView: View {
             .padding(.horizontal, Space.s2).padding(.bottom, Space.micro)
     }
 
+    static let sidebarSelectedForeground: Color = .accentText
+    static let sidebarSelectionFillOpacity: Double = 0.18
+
     private func sidebarRow(_ item: SettingsPane) -> some View {
         let selected = pane == item
         return Button {
@@ -57,16 +60,19 @@ struct SettingsView: View {
         } label: {
             HStack(spacing: Space.s2) {
                 Image(systemName: item.icon).frame(width: 18)
-                    .foregroundStyle(selected ? Color.accentText : theme.ink3)
+                    .foregroundStyle(selected ? Self.sidebarSelectedForeground : theme.ink3)
                 Text(L10n.localized(item.title))
                     .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Color.accentText : theme.ink1)
+                    .foregroundStyle(selected ? Self.sidebarSelectedForeground : theme.ink1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, Space.s2).padding(.vertical, Space.s2)
             .background(
                 RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                    .fill(selected ? Color.harfGreen.opacity(0.18) : Color.clear)
+                    .fill(
+                        selected
+                            ? Color.harfGreen.opacity(Self.sidebarSelectionFillOpacity)
+                            : Color.clear)
             )
             .contentShape(Rectangle())
         }

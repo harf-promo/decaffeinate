@@ -58,15 +58,16 @@ Defined in `Sources/Decaffeinate/Views/HarfTheme.swift:12-85`:
 4. **Foreground contrast on brand green is fixed**:
    - `Color.onGreen` (`0x1A1B1D`, `grey-900`) is the **only** legal foreground
      on a green fill (`HarfTheme.swift:49-50, 302, 349`; `MenuRedesign.swift:1135`).
-   - `Color.accentText` (`0x3D5A14`, `green-900`) is the **only** green token
-     legible as text on light paper (`HarfTheme.swift:47-48`).
+   - `Color.accentText` (`0x3D5A14` light / `0x9BC952` dark) is the green text
+     token legible on paper in both appearances (`HarfTheme.swift:47-49`).
 
 | Family | Token (`Color.*`) | Light / Fixed sRGB | Dark sRGB | Notes (`HarfTheme.swift`) |
 | --- | --- | --- | --- | --- |
 | Brand | `harfGrey` | `0x939598` | *(fixed)* | Brand neutral (`:41`) |
 | Brand | `harfGreen` | `0x7EAE3C` | *(fixed)* | Current sage-lime; `#A4CD39` decision open ([§2](#2-unresolved-brand-green-decision-a4cd39-vs-7eae3c)) (`:42-44`) |
 | Brand | `greenHover` / `greenPress` | `0x6F9B32` / `0x5A8228` | *(fixed)* | Hover and `:active` press states (`:45-46`) |
-| Brand | `accentText` / `onGreen` | `0x3D5A14` / `0x1A1B1D` | *(fixed)* | Green text on light paper; ink on green fill (`:48-50`) |
+| Brand | `accentText` | `0x3D5A14` | `0x9BC952` | Green text legible on paper & tinted selection (`:47-49`) |
+| Brand | `onGreen` | `0x1A1B1D` | *(fixed)* | Ink on green fill (`:50-51`) |
 | Ink | `ink1` | `0x1A1B1D` | `0xF2F2F3` | Primary text and primary Harf button fill (`:53`) |
 | Ink | `ink2` | `0x4A4B4E` | `0xBBBBBE` | Secondary body copy (`:54`) |
 | Ink | `ink3` | `0x646669` | `0x939598` | Metadata/captions — WCAG AA on every paper surface (`:55`) |

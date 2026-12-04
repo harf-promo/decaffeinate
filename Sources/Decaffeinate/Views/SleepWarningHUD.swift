@@ -37,7 +37,7 @@ struct SleepWarningHUD: View {
             }
             Spacer(minLength: Space.s3)
             Button(L10n.localized("Stay awake"), action: onStayAwake)
-                .buttonStyle(HarfButtonStyle(variant: .accent, size: .small))
+                .buttonStyle(HarfButtonStyle(variant: .primary, size: .small))
                 .fixedSize()
                 .keyboardShortcut(.defaultAction)
         }
