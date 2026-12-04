@@ -1138,6 +1138,73 @@ final class AppStateTests: XCTestCase {
             h.state.groupedSystemBlockers.count, 1, "a respawn is the same session")
     }
 
+    func testTickNeverBlocksOnProcessIntrospectionAndUpdatesOffTick() async {
+        let intro = FakeProcessIntrospector()
+        intro.add(
+            500, ppid: 480, name: "caffeinate", cwd: "/tmp/repo",
+            argv: ["caffeinate", "-i", "-t", "300"], startTime: 100)
+        intro.add(480, ppid: 1, name: "2.1.183", argv: ["claude", "--model", "opusplan"])
+
+        let clock = MutableClock()
+        let resolver = ProcessProvenanceResolver(introspector: intro, now: { clock.date })
+        let scanner = FakeScanner()
+        let suite = "DecaffeinateTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let state = AppState(
+            settingsStore: SettingsStore(defaults: defaults),
+            rulesEngine: RulesEngine(defaults: defaults),
+            history: SleepHistoryStore(defaults: defaults),
+            restHistory: RestHistoryStore(defaults: defaults),
+            awakeTime: AwakeTimeStore(defaults: defaults),
+            telemetry: scanner,
+            idleMonitor: FakeIdle(),
+            powerReader: FakePower(),
+            caffeine: FakeCaffeine(),
+            notifier: FakeNotifier(),
+            sleepController: FakeSleeper(),
+            thermalProvider: { .nominal },
+            triggerSampler: FakeTriggerSampler(),
+            provenanceResolver: resolver,
+            audioResolver: FakeAudioDeviceResolver(),
+            systemState: FakeSystemStateReader(),
+            wakeReasonReader: FakeWakeReasonReader(),
+            subtreeSampler: FakeSubtreeSampler(),
+            now: { clock.date }
+        )
+
+        let caff = Fixtures.assertion(
+            pid: 500, process: "caffeinate", bundle: nil,
+            type: AssertionType.preventUserIdleSystemSleep)
+        scanner.assertions = [caff]
+
+        // Synchronous tick must never call ProcessIntrospecting on the main actor.
+        state.tick()
+        XCTAssertEqual(intro.factsCallCount, 0, "tick() must not call facts() synchronously")
+        XCTAssertEqual(intro.argvCallCount, 0, "tick() must not call argv() synchronously")
+        XCTAssertEqual(intro.cwdCallCount, 0, "tick() must not call cwd() synchronously")
+        XCTAssertFalse(intro.factsCalledOnMainThread)
+
+        // Once the off-tick refresh finishes, AppState updates derived provenance state.
+        await resolver.waitForPendingRefreshes()
+        XCTAssertFalse(intro.factsCalledOnMainThread)
+        XCTAssertTrue(state.isAgentSession(caff))
+        XCTAssertEqual(state.groupedSystemBlockers.first?.isAgentSession, true)
+        XCTAssertEqual(state.rowTitle(for: caff), "Claude Code · ~/repo")
+
+        // Steady-state 1 Hz ticks within TTL perform zero ProcessIntrospecting calls.
+        intro.resetCounts()
+        for _ in 0..<4 {
+            clock.date += 1
+            state.tick()
+            await resolver.waitForPendingRefreshes()
+        }
+        XCTAssertEqual(intro.factsCallCount, 0, "steady-state ticks must not introspect")
+        XCTAssertEqual(intro.argvCallCount, 0)
+        XCTAssertEqual(intro.cwdCallCount, 0)
+    }
+
     func testSessionHeldDurationSurvivesRespawn() throws {
         let h = makeHarness(); defer { h.cleanup() }
         let t0 = h.clock.date

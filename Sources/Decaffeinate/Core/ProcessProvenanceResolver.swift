@@ -17,9 +17,9 @@ struct ProcessFacts: Sendable {
 }
 
 /// Reads raw per-pid facts. The live implementation uses public `libproc` /
-/// `sysctl` (no root, no private SPI); tests inject a fake process graph.
-@MainActor
-protocol ProcessIntrospecting {
+/// `sysctl` (no root, no private SPI) and is safe to call off the main actor;
+/// tests inject a fake process graph.
+protocol ProcessIntrospecting: Sendable {
     /// Returns nil when the pid is gone or its basic info can't be read.
     func facts(for pid: pid_t) -> ProcessFacts?
     func ttyName(forDev dev: UInt32) -> String?
@@ -31,11 +31,11 @@ protocol ProcessIntrospecting {
 /// project behind a `caffeinate` (or any) hold. Walks the parent chain with
 /// public APIs only, cached by pid + start time with a short TTL.
 ///
-/// This comment used to claim the resolver "never runs in the 1 Hz tick path".
-/// It does — `AppState.tick()` reaches it via `updateSessionTracking`,
-/// `computeGroupedSystemBlockers`, `sessionKey(for:)`, `isAgentSession`,
-/// `activeHoldingCount` and `rowTitle`. The performance phase moves it off the
-/// tick; the claim is retracted here rather than left standing.
+/// The 1 Hz `AppState.tick()` never runs `libproc` / `sysctl` synchronously:
+/// it reads only pre-resolved snapshots via `cachedProvenance(for:)` and
+/// schedules off-actor refreshes via `scheduleRefresh(for:onUpdate:)`. Direct
+/// synchronous `provenance(for:)` remains available for the CLI (`--provenance`,
+/// `--sleep-if-idle`).
 @MainActor
 final class ProcessProvenanceResolver {
     private let introspector: any ProcessIntrospecting
@@ -48,7 +48,19 @@ final class ProcessProvenanceResolver {
         let at: Date
         let startTime: TimeInterval
     }
+
+    private enum RefreshOutcome: Sendable {
+        case gone
+        case unchanged(startTime: TimeInterval)
+        case resolved(ProcessProvenance, startTime: TimeInterval)
+    }
+
     private var cache: [pid_t: CacheEntry] = [:]
+    /// PIDs currently being resolved off-actor, preventing duplicate concurrent
+    /// walks for the same holder across consecutive 1 Hz ticks.
+    private var inFlight: Set<pid_t> = []
+    /// Active background refresh tasks, cancelled on `cancelPendingRefreshes()`.
+    private var refreshTasks: [UUID: Task<Void, Never>] = [:]
     /// Entries are only evicted on re-lookup of the same pid — but a vanished
     /// holder (e.g. each `caffeinate -t` respawn of a long agent session) is
     /// never looked up again, so orphans would accumulate for the app's whole
@@ -59,6 +71,9 @@ final class ProcessProvenanceResolver {
     /// Test hook: number of cached entries currently held.
     var cachedEntryCount: Int { cache.count }
 
+    /// Test hook: number of PIDs currently being resolved off-actor.
+    var inFlightCount: Int { inFlight.count }
+
     init(
         introspector: any ProcessIntrospecting = LiveProcessIntrospector(),
         now: @escaping () -> Date = { Date() }
@@ -67,8 +82,9 @@ final class ProcessProvenanceResolver {
         self.now = now
     }
 
-    /// Resolve (and cache) the provenance for a holder pid. Nil if the process is
-    /// gone or nothing readable. Cache key is pid+startTime (defeats PID reuse).
+    /// Resolve (and cache) the provenance for a holder pid synchronously. Nil
+    /// if the process is gone or nothing readable. Cache key is pid+startTime
+    /// (defeats PID reuse). Used by CLI commands and direct unit tests.
     func provenance(for pid: pid_t) -> ProcessProvenance? {
         sweepIfDue()
         guard let holder = introspector.facts(for: pid) else {
@@ -80,9 +96,128 @@ final class ProcessProvenanceResolver {
         {
             return entry.value
         }
-        let resolved = resolve(holder: holder)
+        let resolved = Self.resolve(holder: holder, using: introspector, maxDepth: maxDepth)
         cache[pid] = CacheEntry(value: resolved, at: now(), startTime: holder.startTime)
         return resolved
+    }
+
+    /// Non-blocking cache lookup for `AppState.tick()` and SwiftUI view rendering.
+    /// Never calls `ProcessIntrospecting` or any `libproc` / `sysctl` API.
+    func cachedProvenance(for pid: pid_t) -> ProcessProvenance? {
+        cache[pid]?.value
+    }
+
+    /// Schedule off-actor provenance resolution for any active PIDs that are
+    /// uncached or past `ttl` (and not already in flight). Calls `onUpdate` on
+    /// the main actor if any cached entry is added, replaced, or evicted.
+    func scheduleRefresh(for pids: Set<pid_t>, onUpdate: @escaping @MainActor () -> Void) {
+        sweepIfDue()
+        let due = collectDue(for: pids)
+        guard !due.isEmpty else { return }
+        for item in due { inFlight.insert(item.pid) }
+        let token = UUID()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            defer { self.refreshTasks.removeValue(forKey: token) }
+            let changed = await self.runRefresh(due: due)
+            if changed, !Task.isCancelled {
+                onUpdate()
+            }
+        }
+        refreshTasks[token] = task
+    }
+
+    /// Off-actor refresh for the given active PIDs. Runs all
+    /// `ProcessIntrospecting` calls in a detached utility task and merges
+    /// results back onto the main actor. Returns `true` if the cache changed.
+    @discardableResult
+    func refresh(for pids: Set<pid_t>) async -> Bool {
+        sweepIfDue()
+        let due = collectDue(for: pids)
+        guard !due.isEmpty else { return false }
+        for item in due { inFlight.insert(item.pid) }
+        return await runRefresh(due: due)
+    }
+
+    func cancelPendingRefreshes() {
+        for task in refreshTasks.values { task.cancel() }
+        refreshTasks.removeAll()
+    }
+
+    /// Test hook: deterministically await all currently scheduled off-tick refreshes.
+    func waitForPendingRefreshes() async {
+        while !refreshTasks.isEmpty {
+            let tasks = Array(refreshTasks.values)
+            for task in tasks {
+                await task.value
+            }
+        }
+    }
+
+    private func collectDue(for pids: Set<pid_t>) -> [(pid: pid_t, cachedStartTime: TimeInterval?)]
+    {
+        let t = now()
+        var due: [(pid: pid_t, cachedStartTime: TimeInterval?)] = []
+        for pid in pids {
+            guard !inFlight.contains(pid) else { continue }
+            if let entry = cache[pid] {
+                if t.timeIntervalSince(entry.at) >= ttl {
+                    due.append((pid, entry.startTime))
+                }
+            } else {
+                due.append((pid, nil))
+            }
+        }
+        return due
+    }
+
+    private func runRefresh(due: [(pid: pid_t, cachedStartTime: TimeInterval?)]) async -> Bool {
+        defer {
+            for item in due { inFlight.remove(item.pid) }
+        }
+        let introspector = self.introspector
+        let maxDepth = self.maxDepth
+
+        let results: [(pid: pid_t, outcome: RefreshOutcome)] = await Task.detached(
+            priority: .utility
+        ) {
+            due.map { item in
+                guard let holder = introspector.facts(for: item.pid) else {
+                    return (item.pid, .gone)
+                }
+                if let cachedStart = item.cachedStartTime, cachedStart == holder.startTime {
+                    return (item.pid, .unchanged(startTime: holder.startTime))
+                }
+                let resolved = Self.resolve(
+                    holder: holder, using: introspector, maxDepth: maxDepth)
+                return (item.pid, .resolved(resolved, startTime: holder.startTime))
+            }
+        }.value
+
+        guard !Task.isCancelled else { return false }
+
+        let completedAt = now()
+        var changed = false
+        for (pid, outcome) in results {
+            switch outcome {
+            case .gone:
+                if cache.removeValue(forKey: pid) != nil {
+                    changed = true
+                }
+            case .unchanged(let startTime):
+                if let existing = cache[pid], existing.startTime == startTime {
+                    cache[pid] = CacheEntry(
+                        value: existing.value, at: completedAt, startTime: startTime)
+                }
+            case .resolved(let value, let startTime):
+                let previous = cache[pid]?.value
+                cache[pid] = CacheEntry(value: value, at: completedAt, startTime: startTime)
+                if previous != value {
+                    changed = true
+                }
+            }
+        }
+        return changed
     }
 
     /// Drop entries that have sat unrefreshed well past the TTL (any live row
@@ -94,7 +229,11 @@ final class ProcessProvenanceResolver {
         cache = cache.filter { t.timeIntervalSince($0.value.at) < sweepInterval }
     }
 
-    private func resolve(holder: ProcessFacts) -> ProcessProvenance {
+    nonisolated private static func resolve(
+        holder: ProcessFacts,
+        using introspector: any ProcessIntrospecting,
+        maxDepth: Int
+    ) -> ProcessProvenance {
         let holderArgv = introspector.argv(for: holder.pid)
         let ttyName = introspector.ttyName(forDev: holder.ttyDev)
         let cwd = introspector.cwd(for: holder.pid)
@@ -184,8 +323,8 @@ final class ProcessProvenanceResolver {
 }
 
 /// Live `libproc` / `sysctl` reader. Every call degrades to nil/[] on any
-/// non-success return — never traps, never force-unwraps.
-@MainActor
+/// non-success return — never traps, never force-unwraps. Stateless and safe to
+/// invoke off the main actor.
 final class LiveProcessIntrospector: ProcessIntrospecting {
     func facts(for pid: pid_t) -> ProcessFacts? {
         var info = proc_bsdinfo()
@@ -208,8 +347,16 @@ final class LiveProcessIntrospector: ProcessIntrospecting {
 
     func ttyName(forDev dev: UInt32) -> String? {
         guard dev != 0, dev != UInt32.max else { return nil }
-        guard let c = devname(dev_t(Int32(bitPattern: dev)), mode_t(S_IFCHR)) else { return nil }
-        let name = String(cString: c)
+        var buffer = [CChar](repeating: 0, count: 64)
+        guard
+            devname_r(
+                dev_t(Int32(bitPattern: dev)), mode_t(S_IFCHR), &buffer, Int32(buffer.count)) != nil
+        else { return nil }
+        let name = buffer.withUnsafeBytes { raw -> String in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            let len = bytes.firstIndex(of: 0) ?? bytes.count
+            return String(decoding: bytes[..<len], as: UTF8.self)
+        }
         return name.isEmpty ? nil : name
     }
 

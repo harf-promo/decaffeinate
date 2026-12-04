@@ -255,6 +255,10 @@ final class AppState: ObservableObject {
     private var lastErrorAt: Date?
     private let errorVisibilitySeconds: TimeInterval = 30
 
+    /// Last tick's remaining idle-sleep countdown, reused when an off-tick
+    /// provenance update refreshes derived UI state between ticks.
+    private var lastTickRemaining: TimeInterval?
+
     /// Clock seam for tests.
     private let now: () -> Date
 
@@ -397,10 +401,10 @@ final class AppState: ObservableObject {
         return nil
     }
 
-    /// Where a holder pid came from (terminal / agent / project), resolved lazily
-    /// and cached by the resolver. Used by the detail view and row enrichment.
+    /// Where a holder pid came from (terminal / agent / project), read from the
+    /// off-tick provenance cache without blocking the main actor.
     func provenance(for pid: pid_t) -> ProcessProvenance? {
-        provenanceResolver.provenance(for: pid)
+        provenanceResolver.cachedProvenance(for: pid)
     }
 
     var settings: DecaffeinateSettings { settingsStore.settings }
@@ -504,6 +508,7 @@ final class AppState: ObservableObject {
     func shutDown() {
         timer?.invalidate()
         timer = nil
+        provenanceResolver.cancelPendingRefreshes()
         powerEvents.stop()
         caffeine.releaseAll()
         awakeTime.flush()
@@ -785,7 +790,7 @@ final class AppState: ObservableObject {
 
     /// The parsed `caffeinate` invocation behind a hold, if it is one.
     private func caffeinateInvocation(for assertion: PowerAssertion) -> CaffeinateInvocation? {
-        guard let provenance = provenanceResolver.provenance(for: assertion.pid),
+        guard let provenance = provenanceResolver.cachedProvenance(for: assertion.pid),
             let first = provenance.holderArgv.first,
             (first as NSString).lastPathComponent.lowercased() == "caffeinate"
         else { return nil }
@@ -887,7 +892,7 @@ final class AppState: ObservableObject {
     /// Copy a plain-text summary of a hold to the clipboard.
     func copyDetails(_ assertion: PowerAssertion) {
         var lines = [rowTitle(for: assertion), "Why: \(displayReason(for: assertion))"]
-        if let label = provenanceResolver.provenance(for: assertion.pid)?.sessionLabel {
+        if let label = provenanceResolver.cachedProvenance(for: assertion.pid)?.sessionLabel {
             lines.append("Origin: \(label)")
         }
         if let device = audioDeviceLabel(for: assertion) { lines.append("Device: \(device)") }
@@ -967,7 +972,7 @@ final class AppState: ObservableObject {
 
     /// Whether a hold's provenance traces back to a known AI agent (Claude Code…).
     func isAgentSession(_ assertion: PowerAssertion) -> Bool {
-        provenanceResolver.provenance(for: assertion.pid)?.isAgentSession == true
+        provenanceResolver.cachedProvenance(for: assertion.pid)?.isAgentSession == true
     }
 
     private func isAlive(_ pid: pid_t) -> Bool {
@@ -996,7 +1001,7 @@ final class AppState: ObservableObject {
 
     /// A short origin crumb for the menu row — "Claude Code · ~/myrepo" / "Terminal".
     func originCrumb(for assertion: PowerAssertion) -> String? {
-        guard let p = provenanceResolver.provenance(for: assertion.pid) else { return nil }
+        guard let p = provenanceResolver.cachedProvenance(for: assertion.pid) else { return nil }
         switch (p.originDisplayName, p.projectLabel) {
         case (let name?, let project?): return "\(name) · \(project)"
         case (let name?, nil): return name
@@ -1249,12 +1254,34 @@ final class AppState: ObservableObject {
             pendingIdleSleepWarning = nil
         }
 
+        lastTickRemaining = remaining
         updateDerivedState(
             decision: decision,
             remaining: remaining,
             agentFinished: agentFinished)
 
+        // Schedule off-actor provenance resolution for active holder PIDs so the
+        // 1 Hz tick never blocks the main actor on libproc / sysctl calls.
+        let activePIDs = Set(assertions.map(\.pid))
+        provenanceResolver.scheduleRefresh(for: activePIDs) { [weak self] in
+            self?.handleProvenanceUpdate()
+        }
+
         evaluateRestartOverdueNotification()
+    }
+
+    /// Recompute provenance-dependent UI and session state when an off-tick
+    /// provenance refresh lands on the main actor.
+    private func handleProvenanceUpdate() {
+        let systemBlockers = assertions.filter(\.blocksSystemSleep)
+        updateSessionTracking(systemBlockers)
+        groupedSystemBlockers = computeGroupedSystemBlockers()
+        autoArmAgentWatchIfNeeded()
+        updateDerivedState(
+            decision: decision,
+            remaining: lastTickRemaining,
+            agentFinished: agentWatcher.hasCompleted)
+        objectWillChange.send()
     }
 
     // MARK: Restart-overdue notification
@@ -1563,7 +1590,7 @@ final class AppState: ObservableObject {
     /// never merge and behave exactly as before.
     func sessionKey(for assertion: PowerAssertion) -> String {
         guard isAgentSession(assertion),
-            let provenance = provenanceResolver.provenance(for: assertion.pid)
+            let provenance = provenanceResolver.cachedProvenance(for: assertion.pid)
         else {
             return "solo:" + assertion.id
         }

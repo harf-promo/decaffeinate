@@ -211,4 +211,119 @@ final class ProcessProvenanceTests: XCTestCase {
         t = t.addingTimeInterval(10)
         XCTAssertNotNil(resolver.provenance(for: 30))
     }
+
+    // MARK: Off-tick async resolution & cache safety
+
+    func testCachedProvenanceNeverIntrospectsOnCacheMiss() {
+        let intro = FakeProcessIntrospector()
+        intro.add(30, ppid: 1, name: "caffeinate", cwd: "/x", argv: ["caffeinate", "-i"])
+        let resolver = ProcessProvenanceResolver(introspector: intro)
+
+        XCTAssertNil(resolver.cachedProvenance(for: 30))
+        XCTAssertEqual(intro.factsCallCount, 0)
+        XCTAssertEqual(intro.argvCallCount, 0)
+        XCTAssertEqual(intro.cwdCallCount, 0)
+    }
+
+    func testOffTickRefreshResolvesOffMainThreadAndPopulatesCache() async {
+        let intro = FakeProcessIntrospector()
+        intro.add(
+            30, ppid: 20, name: "caffeinate", cwd: "/Users/me/dev/x", argv: ["caffeinate", "-i"])
+        intro.add(20, ppid: 1, name: "2.1.183", argv: ["claude", "--model", "opusplan"])
+        let clock = MutableClock()
+        let resolver = ProcessProvenanceResolver(introspector: intro, now: { clock.date })
+
+        let changed = await resolver.refresh(for: [30])
+        XCTAssertTrue(changed)
+        XCTAssertFalse(
+            intro.factsCalledOnMainThread,
+            "off-tick refresh must run ProcessIntrospecting off the main actor")
+
+        intro.resetCounts()
+        let cached = resolver.cachedProvenance(for: 30)
+        XCTAssertEqual(cached?.originDisplayName, "Claude Code")
+        XCTAssertEqual(intro.factsCallCount, 0, "cache hit must not call introspector")
+        XCTAssertEqual(intro.argvCallCount, 0)
+        XCTAssertEqual(intro.cwdCallCount, 0)
+    }
+
+    func testOffTickRefreshSteadyStateWithinTTLPerformsZeroIntrospection() async {
+        let intro = FakeProcessIntrospector()
+        intro.add(
+            30, ppid: 1, name: "caffeinate", cwd: "/x", argv: ["caffeinate", "-i"], startTime: 100)
+        let clock = MutableClock()
+        let resolver = ProcessProvenanceResolver(introspector: intro, now: { clock.date })
+
+        _ = await resolver.refresh(for: [30])
+        intro.resetCounts()
+
+        clock.date += 2
+        let changed = await resolver.refresh(for: [30])
+        XCTAssertFalse(changed)
+        XCTAssertEqual(intro.factsCallCount, 0)
+        XCTAssertEqual(intro.argvCallCount, 0)
+        XCTAssertEqual(intro.cwdCallCount, 0)
+    }
+
+    func testOffTickRefreshPastTTLSameStartTimeConfirmsWithoutRewalking() async {
+        let intro = FakeProcessIntrospector()
+        intro.add(
+            30, ppid: 20, name: "caffeinate", cwd: "/Users/me/dev/x", argv: ["caffeinate", "-i"],
+            startTime: 100)
+        intro.add(20, ppid: 1, name: "2.1.183", argv: ["claude"])
+        let clock = MutableClock()
+        let resolver = ProcessProvenanceResolver(introspector: intro, now: { clock.date })
+
+        _ = await resolver.refresh(for: [30])
+        intro.resetCounts()
+
+        // Advance past the 5s TTL while (pid, startTime) is unchanged.
+        clock.date += 6
+        let changed = await resolver.refresh(for: [30])
+        XCTAssertFalse(changed, "unchanged (pid, startTime) should not emit a spurious update")
+        XCTAssertEqual(intro.factsCallCount, 1, "should check facts once to verify startTime")
+        XCTAssertEqual(intro.argvCallCount, 0, "must not re-walk argv when startTime matches")
+        XCTAssertEqual(intro.cwdCallCount, 0, "must not re-read cwd when startTime matches")
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originDisplayName, "Claude Code")
+    }
+
+    func testOffTickRefreshDetectsPIDReuseAndInvalidates() async {
+        let intro = FakeProcessIntrospector()
+        intro.add(
+            30, ppid: 20, name: "caffeinate", cwd: "/Users/me/dev/a", argv: ["caffeinate", "-i"],
+            startTime: 100)
+        intro.add(20, ppid: 1, name: "2.1.183", argv: ["claude"])
+        let clock = MutableClock()
+        let resolver = ProcessProvenanceResolver(introspector: intro, now: { clock.date })
+
+        _ = await resolver.refresh(for: [30])
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originDisplayName, "Claude Code")
+
+        // PID 30 exits and is reused by a different process with a new startTime.
+        intro.add(
+            30, ppid: 1, name: "Safari", bundleID: "com.apple.Safari", regularApp: "Safari",
+            startTime: 250)
+        clock.date += 6
+        let changed = await resolver.refresh(for: [30])
+        XCTAssertTrue(changed)
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originApp?.name, "Safari")
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originKind, .guiApp)
+    }
+
+    func testOffTickRefreshEvictsGoneProcess() async {
+        let intro = FakeProcessIntrospector()
+        intro.add(30, ppid: 1, name: "caffeinate", startTime: 100)
+        let clock = MutableClock()
+        let resolver = ProcessProvenanceResolver(introspector: intro, now: { clock.date })
+
+        _ = await resolver.refresh(for: [30])
+        XCTAssertNotNil(resolver.cachedProvenance(for: 30))
+
+        intro.graph[30] = nil
+        clock.date += 6
+        let changed = await resolver.refresh(for: [30])
+        XCTAssertTrue(changed)
+        XCTAssertNil(resolver.cachedProvenance(for: 30))
+        XCTAssertEqual(resolver.cachedEntryCount, 0)
+    }
 }

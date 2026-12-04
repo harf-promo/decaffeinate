@@ -44,9 +44,8 @@ final class MutableClock: @unchecked Sendable {
 }
 
 /// An injectable process graph for testing the provenance walk without syscalls.
-@MainActor
-final class FakeProcessIntrospector: ProcessIntrospecting {
-    struct Node {
+final class FakeProcessIntrospector: ProcessIntrospecting, @unchecked Sendable {
+    struct Node: Sendable {
         var ppid: pid_t
         var name: String
         var bundleID: String?
@@ -59,29 +58,87 @@ final class FakeProcessIntrospector: ProcessIntrospecting {
         var argv: [String] = []
     }
 
-    var graph: [pid_t: Node] = [:]
-    var ttyByDev: [UInt32: String] = [:]
+    private let lock = NSLock()
+    private var _graph: [pid_t: Node] = [:]
+    private var _ttyByDev: [UInt32: String] = [:]
+    private var _factsCallCount: Int = 0
+    private var _argvCallCount: Int = 0
+    private var _cwdCallCount: Int = 0
+    private var _ttyCallCount: Int = 0
+    private var _factsCalledOnMainThread: Bool = false
+
+    var graph: [pid_t: Node] {
+        get { lock.withLock { _graph } }
+        set { lock.withLock { _graph = newValue } }
+    }
+
+    var ttyByDev: [UInt32: String] {
+        get { lock.withLock { _ttyByDev } }
+        set { lock.withLock { _ttyByDev = newValue } }
+    }
+
+    var factsCallCount: Int { lock.withLock { _factsCallCount } }
+    var argvCallCount: Int { lock.withLock { _argvCallCount } }
+    var cwdCallCount: Int { lock.withLock { _cwdCallCount } }
+    var ttyCallCount: Int { lock.withLock { _ttyCallCount } }
+    var factsCalledOnMainThread: Bool { lock.withLock { _factsCalledOnMainThread } }
+
+    func resetCounts() {
+        lock.withLock {
+            _factsCallCount = 0
+            _argvCallCount = 0
+            _cwdCallCount = 0
+            _ttyCallCount = 0
+            _factsCalledOnMainThread = false
+        }
+    }
 
     func add(
         _ pid: pid_t, ppid: pid_t, name: String, bundleID: String? = nil,
-        regularApp: String? = nil, cwd: String? = nil, argv: [String] = [], ttyDev: UInt32 = 0
+        regularApp: String? = nil, cwd: String? = nil, argv: [String] = [], ttyDev: UInt32 = 0,
+        startTime: TimeInterval = 0
     ) {
-        graph[pid] = Node(
-            ppid: ppid, name: name, bundleID: bundleID, ttyDev: ttyDev,
-            isRegularApp: regularApp != nil, regularAppName: regularApp,
-            regularAppBundleID: bundleID, cwd: cwd, argv: argv)
+        lock.withLock {
+            _graph[pid] = Node(
+                ppid: ppid, name: name, bundleID: bundleID, ttyDev: ttyDev,
+                startTime: startTime, isRegularApp: regularApp != nil, regularAppName: regularApp,
+                regularAppBundleID: bundleID, cwd: cwd, argv: argv)
+        }
     }
 
     func facts(for pid: pid_t) -> ProcessFacts? {
-        guard let n = graph[pid] else { return nil }
-        return ProcessFacts(
-            pid: pid, ppid: n.ppid, name: n.name, bundleID: n.bundleID, ttyDev: n.ttyDev,
-            startTime: n.startTime, isRegularApp: n.isRegularApp, regularAppName: n.regularAppName,
-            regularAppBundleID: n.regularAppBundleID)
+        let onMain = Thread.isMainThread
+        return lock.withLock {
+            _factsCallCount += 1
+            if onMain { _factsCalledOnMainThread = true }
+            guard let n = _graph[pid] else { return nil }
+            return ProcessFacts(
+                pid: pid, ppid: n.ppid, name: n.name, bundleID: n.bundleID, ttyDev: n.ttyDev,
+                startTime: n.startTime, isRegularApp: n.isRegularApp,
+                regularAppName: n.regularAppName, regularAppBundleID: n.regularAppBundleID)
+        }
     }
-    func ttyName(forDev dev: UInt32) -> String? { dev == 0 ? nil : ttyByDev[dev] }
-    func cwd(for pid: pid_t) -> String? { graph[pid]?.cwd }
-    func argv(for pid: pid_t) -> [String] { graph[pid]?.argv ?? [] }
+
+    func ttyName(forDev dev: UInt32) -> String? {
+        lock.withLock {
+            _ttyCallCount += 1
+            return dev == 0 ? nil : _ttyByDev[dev]
+        }
+    }
+
+    func cwd(for pid: pid_t) -> String? {
+        lock.withLock {
+            _cwdCallCount += 1
+            return _graph[pid]?.cwd
+        }
+    }
+
+    func argv(for pid: pid_t) -> [String] {
+        lock.withLock {
+            _argvCallCount += 1
+            return _graph[pid]?.argv ?? []
+        }
+    }
 }
 
 /// A canned provenance resolver for AppState-level tests.
