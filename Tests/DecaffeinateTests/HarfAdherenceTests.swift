@@ -25,11 +25,11 @@ final class HarfAdherenceTests: XCTestCase {
         static let restingShadow = 0
         /// Font sizes off the 5/4 type ladder (including multiline calls and
         /// indirect font-size properties such as `Theme.nightcap.headlineSize`).
-        static let offLadderFontSize = 30
+        static let offLadderFontSize = 0
         /// Raw SwiftUI semantic font modifiers (`.font(.caption)`, bare `font(.caption)`).
-        static let rawSemanticFont = 16
+        static let rawSemanticFont = 0
         /// System `.secondary` foregrounds bypassing `Color.ink*` tokens.
-        static let secondaryForegroundStyle = 4
+        static let secondaryForegroundStyle = 0
         /// Animation durations off the x2 motion ladder.
         static let offLadderDuration = 0
         /// Motion not gated on Reduce Motion.

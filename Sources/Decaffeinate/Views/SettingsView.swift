@@ -45,7 +45,7 @@ struct SettingsView: View {
 
     private func sidebarLabel(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11, weight: .semibold))
+            .font(HarfFont.eyebrow)
             .foregroundStyle(theme.ink4)
             .padding(.horizontal, Space.s2).padding(.bottom, 2)
     }
@@ -151,7 +151,7 @@ private struct GeneralSettings: View {
                         L10n.localized(
                             "Very short — your Mac may sleep while you\u{2019}re still reading.")
                     )
-                    .font(.caption).foregroundStyle(Color.warning)
+                    .font(HarfFont.caption).foregroundStyle(Color.warning)
                 }
 
                 Toggle(
@@ -184,7 +184,7 @@ private struct GeneralSettings: View {
                             "This is at least your normal idle time, so it has no effect — lower it to sleep sooner on battery."
                         )
                     )
-                    .font(.caption).foregroundStyle(Color.warning)
+                    .font(HarfFont.caption).foregroundStyle(Color.warning)
                 }
 
                 KeyboardShortcuts.Recorder(
@@ -425,7 +425,7 @@ private struct ScheduleSettings: View {
                 L10n.localized("Start and end are the same — this schedule does nothing."),
                 systemImage: "exclamationmark.triangle"
             )
-            .font(.caption).foregroundStyle(Color.warning)
+            .font(HarfFont.caption).foregroundStyle(Color.warning)
         } else if ScheduleEngine.isWithinActiveHours(
             Date(), start: st.activeHoursStart, end: st.activeHoursEnd)
         {
@@ -435,7 +435,7 @@ private struct ScheduleSettings: View {
                     ScheduleEngine.hourLabel(st.activeHoursEnd)),
                 systemImage: "pause.circle.fill"
             )
-            .font(.caption).foregroundStyle(Color.positive)
+            .font(HarfFont.caption).foregroundStyle(Color.positive)
         } else {
             Label(
                 L10n.localized(
@@ -443,7 +443,7 @@ private struct ScheduleSettings: View {
                     ScheduleEngine.hourLabel(st.activeHoursStart)),
                 systemImage: "checkmark.circle"
             )
-            .font(.caption).foregroundStyle(.secondary)
+            .font(HarfFont.caption).foregroundStyle(Color.ink3)
         }
     }
 }
@@ -547,7 +547,7 @@ private struct AutomationSettings: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(rule.displayName)
                                 Text(rule.bundleIdentifier ?? rule.processName)
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(HarfFont.caption).foregroundStyle(Color.ink3)
                             }
                             Spacer()
                             HarfPill(
@@ -763,7 +763,7 @@ private struct FreshnessSettings: View {
                             Text(event.kind.label).foregroundStyle(Color.ink1)
                             Spacer()
                             Text(event.date.formatted(date: .abbreviated, time: .shortened))
-                                .font(.caption).foregroundStyle(Color.ink3)
+                                .font(HarfFont.caption).foregroundStyle(Color.ink3)
                         }
                     }
                     ConfirmableDestructiveButton(
@@ -797,7 +797,7 @@ private struct FreshnessSettings: View {
                 date.map { Self.relativeFormatter.localizedString(for: $0, relativeTo: Date()) }
                     ?? "—"
             )
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.ink3)
         }
     }
 
@@ -850,7 +850,7 @@ private struct HistorySettings: View {
                                 "≈ %d min of measured sleep started by Decaffeinate.",
                                 history.measuredMinutesAsleep)
                         )
-                        .font(.caption).foregroundStyle(Color.ink3)
+                        .font(HarfFont.caption).foregroundStyle(Color.ink3)
                         if history.unmeasuredSleepCount > 0 {
                             Text(
                                 history.unmeasuredSleepCount == 1
@@ -859,7 +859,7 @@ private struct HistorySettings: View {
                                         "%d sleeps not yet measured.",
                                         history.unmeasuredSleepCount)
                             )
-                            .font(.caption).foregroundStyle(Color.ink3)
+                            .font(HarfFont.caption).foregroundStyle(Color.ink3)
                         }
                     }
                     .padding(Space.s4)
@@ -882,7 +882,7 @@ private struct HistorySettings: View {
                                             event.date.formatted(
                                                 date: .abbreviated, time: .shortened)
                                         )
-                                        .font(.caption).foregroundStyle(Color.ink3)
+                                        .font(HarfFont.caption).foregroundStyle(Color.ink3)
                                     }
                                     Spacer()
                                 }
@@ -898,7 +898,7 @@ private struct HistorySettings: View {
                                     Text(entry.appName).foregroundStyle(Color.ink1).lineLimit(1)
                                     Spacer()
                                     Text(Format.duration(entry.seconds))
-                                        .font(.caption).foregroundStyle(Color.ink3)
+                                        .font(HarfFont.caption).foregroundStyle(Color.ink3)
                                 }
                             }
                         }
@@ -943,7 +943,7 @@ private struct AboutView: View {
                     "The truth about what's keeping your Mac awake — and the power to make it sleep."
                 )
             )
-            .scaledFont(15)
+            .scaledFont(16)
             .multilineTextAlignment(.center)
             .foregroundStyle(Color.ink2)
             .fixedSize(horizontal: false, vertical: true)
@@ -968,7 +968,7 @@ private struct AboutView: View {
                         "Sleep Now, keep-awake, and \u{201C}what\u{2019}s keeping it awake\u{201D} are available as Shortcuts actions and Siri phrases."
                     )
                 )
-                .font(.caption2).foregroundStyle(Color.ink4)
+                .font(HarfFont.micro).foregroundStyle(Color.ink4)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, Space.s5)
@@ -1110,7 +1110,7 @@ private struct LabeledSlider: View {
 extension View {
     /// The muted caption under a settings control — one consistent voice.
     fileprivate func settingsCaption() -> some View {
-        font(.caption).foregroundStyle(.secondary)
+        font(HarfFont.caption).foregroundStyle(Color.ink3)
     }
 }
 

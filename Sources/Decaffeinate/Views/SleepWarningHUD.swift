@@ -25,7 +25,7 @@ struct SleepWarningHUD: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(L10n.localized("Sleeping in %ds", clamped))
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(HarfFont.title)
                     .foregroundStyle(Color.ink1)
                 Text(
                     L10n.localized(

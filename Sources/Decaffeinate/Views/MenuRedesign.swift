@@ -213,7 +213,7 @@ private struct RDActionBar: View {
 
             if let error = appState.lastError {
                 Text(error)
-                    .scaledFont(11, relativeTo: .caption2)
+                    .scaledFont(12, relativeTo: .caption2)
                     .foregroundStyle(Color.critical)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -317,7 +317,8 @@ private struct RDActiveControls: View {
             if let reason = appState.activeTriggerReason {
                 HStack(spacing: Space.s2) {
                     Image(systemName: "bolt.horizontal.circle.fill")
-                        .font(.caption2).foregroundStyle(theme.accent).accessibilityHidden(true)
+                        .scaledFont(12, relativeTo: .caption).foregroundStyle(theme.accent)
+                        .accessibilityHidden(true)
                     Text(L10n.localized("Kept awake — %@", reason))
                         .scaledFont(12, relativeTo: .caption).foregroundStyle(theme.ink2).lineLimit(
                             1)
@@ -331,7 +332,8 @@ private struct RDActiveControls: View {
             if appState.notificationAuthorization == .denied {
                 HStack(spacing: Space.s2) {
                     Image(systemName: "bell.slash.fill")
-                        .font(.caption2).foregroundStyle(Color.warning).accessibilityHidden(true)
+                        .scaledFont(12, relativeTo: .caption).foregroundStyle(Color.warning)
+                        .accessibilityHidden(true)
                     Text(L10n.localized("Notifications: Off"))
                         .scaledFont(12, relativeTo: .caption).foregroundStyle(theme.ink2)
                     Button(L10n.localized("Enable")) { Notifier.openSystemNotificationSettings() }
@@ -351,7 +353,7 @@ private struct RDActiveControls: View {
 
     private func row(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
         HStack(spacing: Space.s2) {
-            Image(systemName: icon).font(.caption2).foregroundStyle(theme.ink3)
+            Image(systemName: icon).scaledFont(12, relativeTo: .caption).foregroundStyle(theme.ink3)
                 .accessibilityHidden(true)
             Button(label, action: action).buttonStyle(.plain).foregroundStyle(theme.ink2)
                 .scaledFont(12, weight: .medium, relativeTo: .caption)
@@ -465,7 +467,7 @@ private struct RDList: View {
     private func verdictBanner(_ verdict: SleepVerdict) -> some View {
         HStack(spacing: Space.s2) {
             Image(systemName: verdict.glyph)
-                .scaledFont(11, weight: .semibold, relativeTo: .caption2)
+                .scaledFont(12, weight: .semibold, relativeTo: .caption2)
                 .foregroundStyle(verdict.tone.color(theme))
                 .accessibilityHidden(true)
             Text(verdict.text)
@@ -557,13 +559,13 @@ private struct RDList: View {
         } label: {
             HStack {
                 Image(systemName: showOthers ? "chevron.down" : "chevron.right")
-                    .scaledFont(9, weight: .semibold, relativeTo: .caption2)
+                    .scaledFont(10, weight: .semibold, relativeTo: .caption2)
                 Text(L10n.localized("Screen-only / background"))
                     .scaledFont(12, weight: .semibold, relativeTo: .caption)
                     .lineLimit(2)
                 Spacer()
                 Text("\(others.count)")
-                    .scaledFont(11, weight: .semibold, relativeTo: .caption2)
+                    .scaledFont(12, weight: .semibold, relativeTo: .caption2)
                     .lineLimit(1)
             }
             .foregroundStyle(theme.ink4)
@@ -583,7 +585,7 @@ private struct RDList: View {
         HStack(spacing: Space.s2) {
             Image(systemName: "checkmark.seal.fill").foregroundStyle(theme.teal)
             Text(L10n.localized("Nothing is holding your Mac awake."))
-                .scaledFont(14, relativeTo: .body).foregroundStyle(theme.ink2)
+                .scaledFont(13, relativeTo: .body).foregroundStyle(theme.ink2)
         }
         .padding(.horizontal, theme.contentInset)
         .padding(.vertical, Space.s3)
@@ -635,7 +637,7 @@ private struct RDRow: View {
             let symbol = appState.audioDeviceSymbol(for: assertion)
         {
             Image(systemName: symbol)
-                .scaledFont(15, relativeTo: .body)
+                .scaledFont(16, relativeTo: .body)
                 .foregroundStyle(theme.ink2)
                 .frame(width: Metrics.rowIcon, height: Metrics.rowIcon)
         } else {
@@ -672,7 +674,7 @@ private struct RDRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: Space.s2) {
                     Text(titleText)
-                        .scaledFont(14, weight: .semibold, relativeTo: .callout)
+                        .scaledFont(13, weight: .semibold, relativeTo: .callout)
                         .foregroundStyle(theme.ink1).lineLimit(1)
                     if !pending { tag }
                 }
@@ -685,7 +687,7 @@ private struct RDRow: View {
                     let v = appState.rowVerdict(for: assertion)
                     HStack(spacing: 4) {
                         Image(systemName: v.glyph)
-                            .scaledFont(11, weight: .medium, relativeTo: .caption2)
+                            .scaledFont(12, weight: .medium, relativeTo: .caption2)
                             .foregroundStyle(v.tone.color(theme))
                             .accessibilityHidden(true)
                         Text(v.text)
@@ -984,7 +986,7 @@ private struct RDFooter: View {
                     Image(systemName: "arrow.clockwise").scaledFont(10, relativeTo: .caption2)
                     Text(hint).lineLimit(1).truncationMode(.tail)
                 }
-                .scaledFont(11, relativeTo: .caption2)
+                .scaledFont(12, relativeTo: .caption2)
                 .foregroundStyle(appState.restartAdvice == .urgent ? Color.warning : theme.ink4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, theme.contentInset)
@@ -1010,7 +1012,7 @@ private struct RDFooter: View {
                         L10n.localized("Slept %@", Format.relative(since: last)),
                         systemImage: "clock.arrow.circlepath"
                     )
-                    .scaledFont(11, relativeTo: .caption2).foregroundStyle(theme.ink3)
+                    .scaledFont(12, relativeTo: .caption2).foregroundStyle(theme.ink3)
                 }
                 Spacer()
                 // Routine "Check for Updates…" lives in Settings → About now; the
@@ -1106,7 +1108,7 @@ private struct RDButtonBody: View {
     var body: some View {
         configuration.label
             .scaledFont(
-                compact ? 12 : 14, weight: .medium, relativeTo: compact ? .caption : .callout
+                compact ? 12 : 13, weight: .medium, relativeTo: compact ? .caption : .callout
             )
             .lineLimit(1)
             .padding(.horizontal, compact ? Space.s3 : Space.s4)

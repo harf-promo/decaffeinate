@@ -69,7 +69,7 @@ extension Theme {
         cardRadius: Radius.card,
         rowGap: 6,
         contentInset: 14,
-        headlineSize: 17
+        headlineSize: 16
     )
 
 }

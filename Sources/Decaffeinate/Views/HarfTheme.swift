@@ -134,17 +134,17 @@ enum Metrics {
 // the scale, tracking and UPPERCASE-tracked label voice.)
 // =====================================================================
 enum HarfFont {
-    static let display = Font.system(size: 30, weight: .semibold)  // onboarding hero
+    static let display = Font.system(size: 31, weight: .semibold)  // onboarding hero
     static let h2 = Font.system(size: 20, weight: .semibold)
-    static let title = Font.system(size: 15, weight: .semibold)  // card headline / settings header
-    static let lede = Font.system(size: 15, weight: .regular)  // onboarding body
+    static let title = Font.system(size: 16, weight: .semibold)  // card headline / settings header
+    static let lede = Font.system(size: 16, weight: .regular)  // onboarding body
     static let body = Font.system(size: 13, weight: .regular)
     static let bodyMedium = Font.system(size: 13, weight: .medium)
     static let caption = Font.system(size: 12, weight: .regular)
-    static let micro = Font.system(size: 11, weight: .regular)
+    static let micro = Font.system(size: 10, weight: .regular)
     static let eyebrow = Font.system(size: 10, weight: .semibold)
     static let code = Font.system(size: 13, weight: .regular, design: .monospaced)
-    static let codeSmall = Font.system(size: 11, weight: .medium, design: .monospaced)
+    static let codeSmall = Font.system(size: 12, weight: .medium, design: .monospaced)
 }
 
 extension View {
@@ -273,7 +273,7 @@ private struct HarfButtonBody: View {
         switch size {
         case .small: return HarfFont.caption
         case .regular: return HarfFont.bodyMedium
-        case .large: return Font.system(size: 14, weight: .semibold)
+        case .large: return Font.system(size: 16, weight: .semibold)
         }
     }
     private var padH: CGFloat { size == .small ? Space.s3 : Space.s4 }

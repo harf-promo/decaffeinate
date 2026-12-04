@@ -193,7 +193,7 @@ struct ClamshellAssistantBody: View {
                     "The lid must stay open for this \u{2014} screens off isn\u{2019}t the same as lid closed."
                 )
             )
-            .scaledFont(11, relativeTo: .caption2)
+            .scaledFont(12, relativeTo: .caption2)
             .foregroundStyle(theme.ink4)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -207,7 +207,7 @@ struct ClamshellAssistantBody: View {
                 L10n.localized(
                     "Sleep is disabled system-wide by something other than Decaffeinate.")
             )
-            .scaledFont(11, relativeTo: .caption2)
+            .scaledFont(12, relativeTo: .caption2)
             .foregroundStyle(theme.ink3)
             .fixedSize(horizontal: false, vertical: true)
         }
