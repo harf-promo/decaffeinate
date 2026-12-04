@@ -74,15 +74,350 @@ enum SourceScanner {
     ) throws -> [Hit] {
         var hits: [Hit] = []
         for file in try files(under: subpath) where !skipped.contains(file.name) {
-            for (index, line) in file.lines.enumerated() {
-                let trimmed = line.trimmingCharacters(in: .whitespaces)
-                if trimmed.hasPrefix("//") || trimmed.hasPrefix("///") || trimmed.hasPrefix("*") {
-                    continue
-                }
-                if predicate(line) { hits.append(Hit(anchor: file.anchor(index + 1), line: line)) }
+            hits.append(contentsOf: scan(in: file, matching: predicate))
+        }
+        return hits
+    }
+
+    /// Line-level scan over an in-memory `SourceFile`, skipping comment-only lines.
+    static func scan(in file: SourceFile, matching predicate: (String) -> Bool) -> [Hit] {
+        var hits: [Hit] = []
+        for (index, line) in file.lines.enumerated() {
+            if isCommentOnlyLine(line) { continue }
+            if predicate(line) { hits.append(Hit(anchor: file.anchor(index + 1), line: line)) }
+        }
+        return hits
+    }
+
+    /// Every balanced call span under `subpath` starting with one of `prefixes`
+    /// (for example `"scaledFont("`, `"system(size:"`, `"font("`) whose collapsed
+    /// text matches `predicate`.
+    ///
+    /// Unlike `scan`, this follows parenthesized arguments across line breaks so
+    /// wrapped calls such as `.scaledFont(\n    compact ? 12 : 14, ...)` are
+    /// inspected as a single call rather than slipping between lines.
+    static func scanCallSpans(
+        under subpath: String,
+        skippingFiles skipped: Set<String> = [],
+        matching prefixes: [String],
+        where predicate: (String) -> Bool = { _ in true }
+    ) throws -> [Hit] {
+        var hits: [Hit] = []
+        for file in try files(under: subpath) where !skipped.contains(file.name) {
+            hits.append(contentsOf: callSpans(in: file, matching: prefixes, where: predicate))
+        }
+        return hits
+    }
+
+    /// Balanced call spans in a single `SourceFile` whose collapsed text matches `predicate`.
+    static func callSpans(
+        in file: SourceFile,
+        matching prefixes: [String],
+        where predicate: (String) -> Bool = { _ in true }
+    ) -> [Hit] {
+        let sanitized = file.lines.map(stripLineComment(from:)).joined(separator: "\n")
+        var hits: [Hit] = []
+        var cursor = sanitized.startIndex
+
+        while cursor < sanitized.endIndex {
+            guard let match = nextPrefixMatch(in: sanitized, from: cursor, prefixes: prefixes)
+            else { break }
+            cursor = match.upperBound
+
+            guard let openParen = sanitized[match].firstIndex(of: "(") else { continue }
+            let spanEnd = balancedParenEnd(in: sanitized, openParen: openParen)
+            let rawSpan = String(sanitized[match.lowerBound..<spanEnd])
+            let collapsed = collapseWhitespace(rawSpan)
+            if predicate(collapsed) {
+                let lineNumber =
+                    sanitized[sanitized.startIndex..<match.lowerBound].filter { $0 == "\n" }.count
+                    + 1
+                hits.append(Hit(anchor: file.anchor(lineNumber), line: collapsed))
             }
         }
         return hits
+    }
+
+    /// Scans `subpath` for indirect font-size property definitions or assignments
+    /// (such as `headlineSize: 17` or `var titleFontSize: CGFloat = 15`) whose
+    /// integer literals satisfy `predicate`.
+    static func scanIndirectFontSizes(
+        under subpath: String,
+        skippingFiles skipped: Set<String> = [],
+        where predicate: ([Int]) -> Bool
+    ) throws -> [Hit] {
+        var hits: [Hit] = []
+        for file in try files(under: subpath) where !skipped.contains(file.name) {
+            hits.append(contentsOf: indirectFontSizeHits(in: file, where: predicate))
+        }
+        return hits
+    }
+
+    /// Indirect font-size property hits in a single `SourceFile`.
+    static func indirectFontSizeHits(
+        in file: SourceFile,
+        where predicate: ([Int]) -> Bool
+    ) -> [Hit] {
+        var hits: [Hit] = []
+        for (index, line) in file.lines.enumerated() {
+            let code = stripLineComment(from: line)
+            guard !code.isEmpty else { continue }
+            let values = indirectFontSizeLiterals(in: code)
+            if !values.isEmpty, predicate(values) {
+                hits.append(Hit(anchor: file.anchor(index + 1), line: line))
+            }
+        }
+        return hits
+    }
+
+    /// Integer literals assigned to an indirect font-size property on `line`
+    /// (for example `headlineSize: 17`, `headlineSize = 17`, `var bodyFontSize: CGFloat = 15`).
+    static func indirectFontSizeLiterals(in line: String) -> [Int] {
+        let code = stripLineComment(from: line)
+        var values: [Int] = []
+        var index = code.startIndex
+
+        while index < code.endIndex {
+            let character = code[index]
+            if character == "\"" {
+                index = skipStringLiteral(in: code, from: index)
+                continue
+            }
+            guard character.isLetter || character == "_" else {
+                index = code.index(after: index)
+                continue
+            }
+            let identStart = index
+            while index < code.endIndex,
+                code[index].isLetter || code[index].isNumber || code[index] == "_"
+            {
+                index = code.index(after: index)
+            }
+            let identifier = String(code[identStart..<index])
+            guard isFontSizeIdentifier(identifier) else { continue }
+
+            var afterIdent = index
+            while afterIdent < code.endIndex, code[afterIdent].isWhitespace {
+                afterIdent = code.index(after: afterIdent)
+            }
+            guard afterIdent < code.endIndex,
+                code[afterIdent] == ":" || code[afterIdent] == "="
+            else { continue }
+
+            let valueStart = code.index(after: afterIdent)
+            let valueEnd = expressionEnd(in: code, from: valueStart)
+            let slice = String(code[valueStart..<valueEnd])
+            values.append(contentsOf: integerLiterals(in: slice))
+            index = valueEnd
+        }
+        return values
+    }
+
+    /// True when a `font(...)` call span names a raw SwiftUI semantic text style
+    /// (`.caption`, `.caption2`, `.body`, `.headline`, etc.) rather than a `HarfFont`
+    /// token or `.system(size: ...)`.
+    static func isSemanticFontCall(_ span: String) -> Bool {
+        guard let argument = callArgument(of: span, prefix: "font(") else { return false }
+        for style in semanticFontStyles {
+            guard argument.hasPrefix(style) else { continue }
+            let nextIndex = argument.index(argument.startIndex, offsetBy: style.count)
+            if nextIndex == argument.endIndex { return true }
+            let next = argument[nextIndex]
+            if !next.isLetter, !next.isNumber, next != "_" { return true }
+        }
+        return false
+    }
+
+    /// True when a `foregroundStyle(...)` call span passes SwiftUI's system `.secondary`
+    /// style rather than a `Color.ink*` token.
+    static func usesSecondaryForegroundStyle(_ span: String) -> Bool {
+        guard let argument = callArgument(of: span, prefix: "foregroundStyle(") else {
+            return false
+        }
+        return topLevelArguments(in: argument).contains { $0 == ".secondary" }
+    }
+
+    private static func topLevelArguments(in text: String) -> [String] {
+        var parts: [String] = []
+        var current = ""
+        var depth = 0
+        var index = text.startIndex
+        while index < text.endIndex {
+            let character = text[index]
+            if character == "(" || character == "[" { depth += 1 }
+            if character == ")" || character == "]" { depth = max(0, depth - 1) }
+            if character == ",", depth == 0 {
+                parts.append(current.trimmingCharacters(in: .whitespacesAndNewlines))
+                current = ""
+            } else {
+                current.append(character)
+            }
+            index = text.index(after: index)
+        }
+        parts.append(current.trimmingCharacters(in: .whitespacesAndNewlines))
+        return parts
+    }
+
+    private static let semanticFontStyles: [String] = [
+        ".largeTitle", ".title", ".title2", ".title3", ".headline", ".subheadline",
+        ".body", ".callout", ".footnote", ".caption", ".caption2",
+    ]
+
+    private static let fontSizePropertyNames: Set<String> = [
+        "headlinesize", "subheadlinesize", "titlesize", "bodysize", "captionsize",
+        "footnotesize", "calloutsize", "displaysize", "ledesize", "microsize",
+        "eyebrowsize", "textsize", "labelsize",
+    ]
+
+    private static func isFontSizeIdentifier(_ identifier: String) -> Bool {
+        let lower = identifier.lowercased()
+        return lower.hasSuffix("fontsize") || fontSizePropertyNames.contains(lower)
+    }
+
+    private static func isCommentOnlyLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        return trimmed.hasPrefix("//") || trimmed.hasPrefix("///") || trimmed.hasPrefix("*")
+    }
+
+    private static func stripLineComment(from line: String) -> String {
+        if isCommentOnlyLine(line) { return "" }
+        var index = line.startIndex
+        var inString = false
+        while index < line.endIndex {
+            let character = line[index]
+            if inString {
+                if character == "\\" {
+                    let next = line.index(after: index)
+                    index = next < line.endIndex ? line.index(after: next) : line.endIndex
+                    continue
+                }
+                if character == "\"" { inString = false }
+                index = line.index(after: index)
+                continue
+            }
+            if character == "\"" {
+                inString = true
+                index = line.index(after: index)
+                continue
+            }
+            if character == "/" {
+                let next = line.index(after: index)
+                if next < line.endIndex, line[next] == "/" {
+                    return String(line[line.startIndex..<index])
+                }
+            }
+            index = line.index(after: index)
+        }
+        return line
+    }
+
+    private static func nextPrefixMatch(
+        in text: String, from start: String.Index, prefixes: [String]
+    ) -> Range<String.Index>? {
+        var best: Range<String.Index>?
+        for prefix in prefixes {
+            var search = start
+            while let range = text.range(of: prefix, range: search..<text.endIndex) {
+                let boundaryOK: Bool
+                if range.lowerBound == text.startIndex {
+                    boundaryOK = true
+                } else {
+                    let prev = text[text.index(before: range.lowerBound)]
+                    boundaryOK = !prev.isLetter && !prev.isNumber && prev != "_"
+                }
+                if boundaryOK, !isInsideStringLiteral(at: range.lowerBound, in: text) {
+                    if best == nil || range.lowerBound < best!.lowerBound { best = range }
+                    break
+                }
+                search = range.upperBound
+            }
+        }
+        return best
+    }
+
+    private static func isInsideStringLiteral(at target: String.Index, in text: String) -> Bool {
+        let lineStart =
+            text[text.startIndex..<target].lastIndex(of: "\n").map { text.index(after: $0) }
+            ?? text.startIndex
+        var index = lineStart
+        var inString = false
+        while index < target {
+            let character = text[index]
+            if inString && character == "\\" {
+                let next = text.index(after: index)
+                index = next < target ? text.index(after: next) : target
+                continue
+            }
+            if character == "\"" { inString.toggle() }
+            index = text.index(after: index)
+        }
+        return inString
+    }
+
+    private static func balancedParenEnd(
+        in text: String, openParen: String.Index
+    ) -> String.Index {
+        var index = text.index(after: openParen)
+        var depth = 1
+        while index < text.endIndex, depth > 0 {
+            let character = text[index]
+            if character == "\"" {
+                index = skipStringLiteral(in: text, from: index)
+                continue
+            }
+            if character == "(" { depth += 1 }
+            if character == ")" { depth -= 1 }
+            index = text.index(after: index)
+        }
+        return index
+    }
+
+    private static func skipStringLiteral(in text: String, from quote: String.Index) -> String.Index
+    {
+        var index = text.index(after: quote)
+        while index < text.endIndex {
+            let character = text[index]
+            if character == "\\" {
+                let next = text.index(after: index)
+                index = next < text.endIndex ? text.index(after: next) : text.endIndex
+                continue
+            }
+            index = text.index(after: index)
+            if character == "\"" { break }
+        }
+        return index
+    }
+
+    private static func expressionEnd(in text: String, from start: String.Index) -> String.Index {
+        var index = start
+        var parenDepth = 0
+        while index < text.endIndex {
+            let character = text[index]
+            if character == "\"" {
+                index = skipStringLiteral(in: text, from: index)
+                continue
+            }
+            if character == "(" { parenDepth += 1 }
+            if character == ")" {
+                if parenDepth == 0 { break }
+                parenDepth -= 1
+            }
+            if parenDepth == 0, character == "," || character == "}" || character == ";" { break }
+            index = text.index(after: index)
+        }
+        return index
+    }
+
+    private static func callArgument(of span: String, prefix: String) -> String? {
+        guard span.hasPrefix(prefix), span.hasSuffix(")") else { return nil }
+        let start = span.index(span.startIndex, offsetBy: prefix.count)
+        let end = span.index(before: span.endIndex)
+        guard start <= end else { return nil }
+        return span[start..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func collapseWhitespace(_ text: String) -> String {
+        text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
 
     /// Every *number* in `line` that is a real literal rather than part of an

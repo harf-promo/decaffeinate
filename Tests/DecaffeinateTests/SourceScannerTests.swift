@@ -1,0 +1,181 @@
+import XCTest
+
+final class SourceScannerTests: XCTestCase {
+
+    private static let typeLadder: Set<Int> = [
+        10, 12, 13, 16, 20, 25, 31, 39, 49, 61, 76, 95, 119, 149, 186, 233,
+    ]
+
+    func testCallSpansCatchesMultilineScaledFont() {
+        let file = SourceScanner.SourceFile(
+            relativePath: "Views/Sample.swift",
+            lines: [
+                "struct Sample: View {",
+                "    var body: some View {",
+                "        Text(\"Sleep Now\")",
+                "            .scaledFont(",
+                "                compact ? 12 : 14, weight: .medium, relativeTo: .callout",
+                "            )",
+                "            .scaledFont(",
+                "                16, weight: .semibold",
+                "            )",
+                "    }",
+                "}",
+            ]
+        )
+
+        let offLadder = SourceScanner.callSpans(
+            in: file, matching: ["scaledFont(", "system("]
+        ) { span in
+            guard span.hasPrefix("scaledFont(") || span.contains("size:") else { return false }
+            return SourceScanner.integerLiterals(in: span).contains {
+                !Self.typeLadder.contains($0)
+            }
+        }
+
+        XCTAssertEqual(offLadder.count, 1)
+        XCTAssertEqual(offLadder.first?.anchor, "Views/Sample.swift:4")
+        XCTAssertTrue(offLadder.first?.line.contains("compact ? 12 : 14") == true)
+    }
+
+    func testCallSpansCatchesMultilineSystemSizeAndIgnoresComments() {
+        let file = SourceScanner.SourceFile(
+            relativePath: "Views/Sample.swift",
+            lines: [
+                "// .scaledFont(14) in a comment must be ignored",
+                "let ok = Font.system(size: 16, weight: .regular) // was 15",
+                "let bad = Font.system(",
+                "    size: 15,",
+                "    weight: .semibold",
+                ")",
+            ]
+        )
+
+        let offLadder = SourceScanner.callSpans(
+            in: file, matching: ["scaledFont(", "system("]
+        ) { span in
+            guard span.hasPrefix("scaledFont(") || span.contains("size:") else { return false }
+            return SourceScanner.integerLiterals(in: span).contains {
+                !Self.typeLadder.contains($0)
+            }
+        }
+
+        XCTAssertEqual(offLadder.count, 1)
+        XCTAssertEqual(offLadder.first?.anchor, "Views/Sample.swift:3")
+    }
+
+    func testIndirectFontSizeCatchesHeadlineSizeAndFontSizeProperties() {
+        let file = SourceScanner.SourceFile(
+            relativePath: "Views/ThemeSample.swift",
+            lines: [
+                "struct ThemeSample {",
+                "    var headlineSize: CGFloat",
+                "    var popoverWidth: CGFloat = 372",
+                "    var cardRadius: CGFloat = 10",
+                "    static let custom = ThemeSample(",
+                "        headlineSize: 17",
+                "    )",
+                "    static let compliant = ThemeSample(",
+                "        headlineSize: 16",
+                "    )",
+                "    static let titleFontSize: CGFloat = 15",
+                "    func mutate() {",
+                "        theme.headlineSize = 17",
+                "    }",
+                "}",
+            ]
+        )
+
+        let offLadder = SourceScanner.indirectFontSizeHits(in: file) { sizes in
+            sizes.contains { !Self.typeLadder.contains($0) }
+        }
+
+        XCTAssertEqual(
+            offLadder.map(\.anchor),
+            [
+                "Views/ThemeSample.swift:6",
+                "Views/ThemeSample.swift:11",
+                "Views/ThemeSample.swift:13",
+            ]
+        )
+    }
+
+    func testSemanticFontScanCatchesDottedBareAndMultilineCaptionCalls() {
+        let file = SourceScanner.SourceFile(
+            relativePath: "Views/FontSample.swift",
+            lines: [
+                "extension View {",
+                "    func captionHelper() -> some View {",
+                "        font(.caption)",
+                "    }",
+                "}",
+                "struct FontSample: View {",
+                "    var body: some View {",
+                "        VStack {",
+                "            Text(\"a\").font(.caption2)",
+                "            Text(\"b\").font(",
+                "                .headline",
+                "            )",
+                "            Text(\"ok1\").font(HarfFont.caption)",
+                "            Text(\"ok2\").font(.system(size: 12))",
+                "            Text(\"ok3\").scaledFont(12, relativeTo: .caption)",
+                "        }",
+                "    }",
+                "}",
+            ]
+        )
+
+        let hits = SourceScanner.callSpans(in: file, matching: ["font("]) {
+            SourceScanner.isSemanticFontCall($0)
+        }
+
+        XCTAssertEqual(
+            hits.map(\.anchor),
+            [
+                "Views/FontSample.swift:3",
+                "Views/FontSample.swift:9",
+                "Views/FontSample.swift:10",
+            ]
+        )
+    }
+
+    func testSecondaryForegroundStyleScanCatchesDottedBareAndMultilineCalls() {
+        let file = SourceScanner.SourceFile(
+            relativePath: "Views/StyleSample.swift",
+            lines: [
+                "extension View {",
+                "    func mutedHelper() -> some View {",
+                "        font(.caption).foregroundStyle(.secondary)",
+                "    }",
+                "    func bareMuted() -> some View {",
+                "        foregroundStyle(.secondary)",
+                "    }",
+                "}",
+                "struct StyleSample: View {",
+                "    var body: some View {",
+                "        VStack {",
+                "            Text(\"a\").foregroundStyle(",
+                "                .secondary",
+                "            )",
+                "            Text(\"ok1\").foregroundStyle(Color.ink3)",
+                "            Text(\"ok2\").foregroundStyle(Rank.secondary == .secondary ? Color.ink1 : Color.ink2)",
+                "        }",
+                "    }",
+                "}",
+            ]
+        )
+
+        let hits = SourceScanner.callSpans(in: file, matching: ["foregroundStyle("]) {
+            SourceScanner.usesSecondaryForegroundStyle($0)
+        }
+
+        XCTAssertEqual(
+            hits.map(\.anchor),
+            [
+                "Views/StyleSample.swift:3",
+                "Views/StyleSample.swift:6",
+                "Views/StyleSample.swift:12",
+            ]
+        )
+    }
+}
