@@ -44,7 +44,7 @@ struct OnboardingView: View {
             // Masthead — a quiet brand anchor.
             HStack(spacing: Space.s2) {
                 DecaffeinateMark(size: 28)
-                Text("Decaffeinate").scaledFont(14, weight: .semibold).foregroundStyle(Color.ink1)
+                Text("Decaffeinate").scaledFont(13, weight: .semibold).foregroundStyle(Color.ink1)
                 Spacer()
                 Text(L10n.localized("Welcome")).eyebrow(.ink4)
             }
@@ -175,12 +175,12 @@ private struct OnboardingPanelContent: View {
         VStack(alignment: .leading, spacing: Space.s4) {
             Text(panel.step).eyebrow()
             Text(panel.title)
-                .scaledFont(30, weight: .semibold, relativeTo: .largeTitle)
+                .scaledFont(31, weight: .semibold, relativeTo: .largeTitle)
                 .foregroundStyle(Color.ink1)
                 .tracking(-0.5)
                 .fixedSize(horizontal: false, vertical: true)
             Text(panel.body)
-                .scaledFont(15)
+                .scaledFont(16)
                 .foregroundStyle(Color.ink2)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -217,12 +217,12 @@ private struct NotificationChoicePanel: View {
             VStack(alignment: .leading, spacing: Space.s4) {
                 Text(panel.step).eyebrow()
                 Text(panel.title)
-                    .scaledFont(30, weight: .semibold, relativeTo: .largeTitle)
+                    .scaledFont(31, weight: .semibold, relativeTo: .largeTitle)
                     .foregroundStyle(Color.ink1)
                     .tracking(-0.5)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(panel.body)
-                    .scaledFont(15)
+                    .scaledFont(16)
                     .foregroundStyle(Color.ink2)
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)

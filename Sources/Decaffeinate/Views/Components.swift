@@ -15,7 +15,7 @@ struct Chip: View {
             }
             Text(text)
         }
-        .scaledFont(11, relativeTo: .caption2)
+        .scaledFont(12, relativeTo: .caption2)
         .foregroundStyle(tint)
         .padding(.horizontal, Space.s2)
         .padding(.vertical, 2)
@@ -134,7 +134,7 @@ struct AssertionDetailView: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: showTechnical ? "chevron.down" : "chevron.right")
-                    .scaledFont(9, weight: .semibold, relativeTo: .caption2)
+                    .scaledFont(10, weight: .semibold, relativeTo: .caption2)
                 Text(L10n.localized("Technical details"))
             }
             .scaledFont(12, relativeTo: .caption)
