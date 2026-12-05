@@ -326,4 +326,314 @@ final class ProcessProvenanceTests: XCTestCase {
         XCTAssertNil(resolver.cachedProvenance(for: 30))
         XCTAssertEqual(resolver.cachedEntryCount, 0)
     }
+
+    func testOffTickRefreshPrunesInactivePIDSoReuseWithinTTLDoesNotReturnStaleOrigin() async {
+        let intro = FakeProcessIntrospector()
+        intro.add(
+            30, ppid: 20, name: "caffeinate", cwd: "/Users/me/dev/a", argv: ["caffeinate", "-i"],
+            startTime: 100)
+        intro.add(20, ppid: 1, name: "2.1.183", argv: ["claude"])
+        let clock = MutableClock()
+        let resolver = ProcessProvenanceResolver(introspector: intro, now: { clock.date })
+
+        _ = await resolver.refresh(for: [30])
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originDisplayName, "Claude Code")
+
+        // PID 30 exits and disappears from the active assertion set (well within the 5 s TTL).
+        clock.date += 1
+        let pruned = await resolver.refresh(for: [])
+        XCTAssertTrue(pruned, "evicting an inactive PID should report a cache change")
+        XCTAssertNil(resolver.cachedProvenance(for: 30))
+        XCTAssertEqual(resolver.cachedEntryCount, 0)
+
+        // Still within the original 5 s TTL, a different process reuses PID 30.
+        clock.date += 1
+        intro.add(
+            30, ppid: 1, name: "Safari", bundleID: "com.apple.Safari", regularApp: "Safari",
+            startTime: 250)
+        XCTAssertNil(
+            resolver.cachedProvenance(for: 30),
+            "reused PID must not inherit the exited process's cached origin")
+
+        let resolved = await resolver.refresh(for: [30])
+        XCTAssertTrue(resolved)
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originApp?.name, "Safari")
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originKind, .guiApp)
+    }
+
+    func testLateCompletionAfterInactiveSampleAndPIDReuseDoesNotRestoreStaleOrigin() async throws {
+        let gate = GatedIntrospector()
+        gate.add(
+            30, ppid: 20, name: "caffeinate", cwd: "/Users/me/dev/a", argv: ["caffeinate", "-i"],
+            startTime: 100)
+        gate.add(20, ppid: 1, name: "2.1.183", argv: ["claude"])
+        gate.armBlockOnNextFactsCall()
+
+        let clock = MutableClock()
+        let resolver = ProcessProvenanceResolver(introspector: gate, now: { clock.date })
+
+        resolver.scheduleRefresh(for: [30]) {}
+        try await gate.waitUntilEntered()
+        XCTAssertEqual(resolver.inFlightCount, 1)
+
+        // PID 30 disappears from the active assertion set while the first walk is still in flight.
+        clock.date += 1
+        resolver.scheduleRefresh(for: []) {}
+        XCTAssertNil(resolver.cachedProvenance(for: 30))
+        XCTAssertEqual(resolver.inFlightCount, 0)
+
+        // PID 30 is reused by Safari inside the 5 s TTL, then the stale OldApp walk finishes.
+        gate.add(
+            30, ppid: 1, name: "Safari", bundleID: "com.apple.Safari", regularApp: "Safari",
+            startTime: 250)
+        gate.releaseBlockedCall()
+        await resolver.waitForPendingRefreshes()
+        XCTAssertNil(
+            resolver.cachedProvenance(for: 30),
+            "late completion for an inactive PID must not repopulate the cache")
+
+        // Next tick sees PID 30 again inside the original TTL and resolves Safari immediately.
+        clock.date += 1
+        let resolved = await resolver.refresh(for: [30])
+        XCTAssertTrue(resolved)
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originApp?.name, "Safari")
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originKind, .guiApp)
+    }
+
+    func testCancelPendingRefreshesClearsInFlightAndDropsStaleScheduledCompletion() async throws {
+        let gate = GatedIntrospector()
+        gate.add(
+            30, ppid: 20, name: "caffeinate", cwd: "/Users/me/dev/a", argv: ["caffeinate", "-i"],
+            startTime: 100)
+        gate.add(20, ppid: 1, name: "2.1.183", argv: ["claude"])
+        gate.armBlockOnNextFactsCall()
+
+        let resolver = ProcessProvenanceResolver(introspector: gate)
+
+        resolver.scheduleRefresh(for: [30]) {}
+        try await gate.waitUntilEntered()
+        XCTAssertEqual(resolver.inFlightCount, 1)
+
+        // Cancelling pending refreshes must clear inFlight immediately while the
+        // first detached walk is still suspended.
+        resolver.cancelPendingRefreshes()
+        XCTAssertEqual(resolver.inFlightCount, 0)
+
+        // Replacement scheduled refresh starts and resolves NewApp before the old walk unblocks.
+        gate.add(
+            30, ppid: 1, name: "Safari", bundleID: "com.apple.Safari", regularApp: "Safari",
+            startTime: 250)
+        resolver.scheduleRefresh(for: [30]) {}
+        await resolver.waitForPendingRefreshes()
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originApp?.name, "Safari")
+
+        // Releasing the stale first walk must not overwrite NewApp.
+        gate.releaseBlockedCall()
+        await resolver.waitForRetiredRefreshes()
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originApp?.name, "Safari")
+        XCTAssertEqual(resolver.inFlightCount, 0)
+    }
+
+    func testCancelPendingRefreshesDropsStaleDirectRefreshAfterReplacement() async throws {
+        let gate = GatedIntrospector()
+        gate.add(
+            30, ppid: 20, name: "caffeinate", cwd: "/Users/me/dev/a", argv: ["caffeinate", "-i"],
+            startTime: 100)
+        gate.add(20, ppid: 1, name: "2.1.183", argv: ["claude"])
+        gate.armBlockOnNextFactsCall()
+
+        let resolver = ProcessProvenanceResolver(introspector: gate)
+
+        let firstTask = Task { await resolver.refresh(for: [30]) }
+        try await gate.waitUntilEntered()
+        XCTAssertEqual(resolver.inFlightCount, 1)
+
+        resolver.cancelPendingRefreshes()
+        XCTAssertEqual(resolver.inFlightCount, 0)
+
+        // Replacement direct refresh runs and lands NewApp while firstTask is still blocked.
+        gate.add(
+            30, ppid: 1, name: "Safari", bundleID: "com.apple.Safari", regularApp: "Safari",
+            startTime: 250)
+        let replaced = await resolver.refresh(for: [30])
+        XCTAssertTrue(replaced)
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originApp?.name, "Safari")
+
+        // Releasing the stale direct refresh must not overwrite NewApp.
+        gate.releaseBlockedCall()
+        let firstChanged = await firstTask.value
+        XCTAssertFalse(firstChanged)
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originApp?.name, "Safari")
+        XCTAssertEqual(resolver.inFlightCount, 0)
+    }
+
+    func testGatedIntrospectorWaitUntilEnteredTimesOutPromptlyWithoutFactsCall() async {
+        let gate = GatedIntrospector()
+        gate.armBlockOnNextFactsCall()
+
+        let clock = ContinuousClock()
+        let start = clock.now
+        do {
+            try await gate.waitUntilEntered(timeout: .milliseconds(50))
+            XCTFail("Expected waitUntilEntered to throw TimeoutError when facts(for:) never runs")
+        } catch is GatedIntrospector.TimeoutError {
+            let elapsed = start.duration(to: clock.now)
+            XCTAssertLessThan(
+                elapsed, .milliseconds(500),
+                "waitUntilEntered must cancel and return promptly instead of hanging on continuation"
+            )
+        } catch {
+            XCTFail("Expected TimeoutError, got \(error)")
+        }
+    }
+
+    func testGatedIntrospectorWaitUntilEnteredTimesOutPromptlyWhenFactsIsDelayed() async {
+        let gate = GatedIntrospector()
+        gate.add(30, ppid: 1, name: "caffeinate", startTime: 100)
+        gate.armBlockOnNextFactsCall()
+
+        let delayedFacts = Task.detached {
+            try? await Task.sleep(for: .milliseconds(400))
+            _ = gate.facts(for: 30)
+        }
+
+        let clock = ContinuousClock()
+        let start = clock.now
+        do {
+            try await gate.waitUntilEntered(timeout: .milliseconds(50))
+            XCTFail("Expected waitUntilEntered to throw TimeoutError before delayed facts(for:)")
+        } catch is GatedIntrospector.TimeoutError {
+            let elapsed = start.duration(to: clock.now)
+            XCTAssertLessThan(
+                elapsed, .milliseconds(300),
+                "waitUntilEntered must not wait for a delayed facts(for:) call after timing out")
+        } catch {
+            XCTFail("Expected TimeoutError, got \(error)")
+        }
+
+        // Release and drain the delayed call so its release-gate wait does not time out.
+        gate.releaseBlockedCall()
+        await delayedFacts.value
+    }
+}
+
+private final class GatedIntrospector: ProcessIntrospecting, @unchecked Sendable {
+    struct TimeoutError: Error, CustomStringConvertible {
+        let message: String
+        var description: String { message }
+    }
+
+    private let lock = NSLock()
+    private let releaseGate = DispatchSemaphore(value: 0)
+    private var armed = false
+    private var entered = false
+    private var entryWaiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+    private let inner = FakeProcessIntrospector()
+
+    func add(
+        _ pid: pid_t,
+        ppid: pid_t,
+        name: String,
+        bundleID: String? = nil,
+        cwd: String? = nil,
+        argv: [String] = [],
+        regularApp: String? = nil,
+        startTime: TimeInterval = 100
+    ) {
+        lock.lock()
+        inner.add(
+            pid, ppid: ppid, name: name, bundleID: bundleID, regularApp: regularApp, cwd: cwd,
+            argv: argv, startTime: startTime)
+        lock.unlock()
+    }
+
+    func armBlockOnNextFactsCall() {
+        lock.lock()
+        armed = true
+        entered = false
+        lock.unlock()
+    }
+
+    private func waitForEntry() async throws {
+        let waiterID = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation {
+                (continuation: CheckedContinuation<Void, Error>) in
+                self.lock.lock()
+                if self.entered {
+                    self.lock.unlock()
+                    continuation.resume()
+                    return
+                }
+                if Task.isCancelled {
+                    self.lock.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                self.entryWaiters[waiterID] = continuation
+                self.lock.unlock()
+            }
+        } onCancel: {
+            let continuation: CheckedContinuation<Void, Error>? = self.lock.withLock {
+                self.entryWaiters.removeValue(forKey: waiterID)
+            }
+            continuation?.resume(throwing: CancellationError())
+        }
+    }
+
+    func waitUntilEntered(timeout: Duration = .seconds(2)) async throws {
+        let alreadyEntered: Bool = lock.withLock { entered }
+        if alreadyEntered { return }
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                try await self.waitForEntry()
+            }
+            group.addTask {
+                try await Task.sleep(for: timeout)
+                throw TimeoutError(
+                    message: "Timed out waiting for detached provenance walk to enter facts(for:)"
+                )
+            }
+            defer { group.cancelAll() }
+            _ = try await group.next()
+        }
+    }
+
+    func releaseBlockedCall() {
+        releaseGate.signal()
+    }
+
+    func facts(for pid: pid_t) -> ProcessFacts? {
+        lock.lock()
+        let result = inner.facts(for: pid)
+        let shouldBlock = armed
+        if shouldBlock {
+            armed = false
+            entered = true
+            let waiters = Array(entryWaiters.values)
+            entryWaiters.removeAll()
+            lock.unlock()
+            for waiter in waiters { waiter.resume() }
+            let waitResult = releaseGate.wait(timeout: .now() + 5)
+            if waitResult == .timedOut {
+                XCTFail("Timed out waiting for releaseBlockedCall() in GatedIntrospector")
+            }
+            return result
+        }
+        lock.unlock()
+        return result
+    }
+
+    func ttyName(forDev dev: UInt32) -> String? {
+        lock.withLock { inner.ttyName(forDev: dev) }
+    }
+
+    func cwd(for pid: pid_t) -> String? {
+        lock.withLock { inner.cwd(for: pid) }
+    }
+
+    func argv(for pid: pid_t) -> [String] {
+        lock.withLock { inner.argv(for: pid) }
+    }
 }

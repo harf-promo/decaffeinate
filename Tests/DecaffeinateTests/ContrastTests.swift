@@ -277,6 +277,18 @@ final class ContrastTests: XCTestCase {
         }
     }
 
+    func testPressedGreenButtonLabelMeetsWCAGAAInLightAndDark() throws {
+        for mode in AppearanceMode.allCases {
+            try assertContrast(
+                foreground: .onGreenPress,
+                background: .greenPress,
+                in: mode,
+                minimum: Self.wcagAANormalText,
+                label: "onGreenPress on greenPress (:active button)"
+            )
+        }
+    }
+
     // MARK: - SleepWarningHUD Brand-Green Budget (Phase 6a Fix)
 
     func testSleepWarningHUDUsesAtMostOneBrandGreenMark() throws {

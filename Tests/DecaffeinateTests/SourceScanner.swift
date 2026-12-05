@@ -46,7 +46,7 @@ enum SourceScanner {
         var found: [SourceFile] = []
         for case let entry as String in walker where entry.hasSuffix(".swift") {
             let url = root.appendingPathComponent(entry)
-            let text = try String(contentsOf: url, encoding: .utf8)
+            let text = normalizeLineEndings(try String(contentsOf: url, encoding: .utf8))
             let relative = subpath.isEmpty ? entry : "\(subpath)/\(entry)"
             let lines = text.components(separatedBy: "\n")
             found.append(SourceFile(relativePath: relative, lines: lines))
@@ -115,7 +115,8 @@ enum SourceScanner {
         matching prefixes: [String],
         where predicate: (String) -> Bool = { _ in true }
     ) -> [Hit] {
-        let sanitized = file.lines.map(stripLineComment(from:)).joined(separator: "\n")
+        let normalized = normalizedLines(of: file)
+        let sanitized = stripComments(from: normalized.joined(separator: "\n"))
         var hits: [Hit] = []
         var cursor = sanitized.startIndex
 
@@ -153,18 +154,28 @@ enum SourceScanner {
         return hits
     }
 
-    /// Indirect font-size property hits in a single `SourceFile`.
+    /// Indirect font-size property hits in a single `SourceFile`, including
+    /// multiline assignments such as `static let titleFontSize: CGFloat =\n 15`.
     static func indirectFontSizeHits(
         in file: SourceFile,
         where predicate: ([Int]) -> Bool
     ) -> [Hit] {
+        let normalized = normalizedLines(of: file)
+        let sanitized = stripComments(from: normalized.joined(separator: "\n"))
+        var valuesByLine: [Int: [Int]] = [:]
+        var lineOrder: [Int] = []
+        for match in propertyAssignmentSlices(in: sanitized, matching: isFontSizeIdentifier) {
+            let ints = integerLiterals(in: match.slice)
+            guard !ints.isEmpty else { continue }
+            if valuesByLine[match.lineNumber] == nil {
+                lineOrder.append(match.lineNumber)
+            }
+            valuesByLine[match.lineNumber, default: []].append(contentsOf: ints)
+        }
         var hits: [Hit] = []
-        for (index, line) in file.lines.enumerated() {
-            let code = stripLineComment(from: line)
-            guard !code.isEmpty else { continue }
-            let values = indirectFontSizeLiterals(in: code)
-            if !values.isEmpty, predicate(values) {
-                hits.append(Hit(anchor: file.anchor(index + 1), line: line))
+        for lineNumber in lineOrder {
+            if let values = valuesByLine[lineNumber], predicate(values) {
+                hits.append(Hit(anchor: file.anchor(lineNumber), line: normalized[lineNumber - 1]))
             }
         }
         return hits
@@ -173,42 +184,10 @@ enum SourceScanner {
     /// Integer literals assigned to an indirect font-size property on `line`
     /// (for example `headlineSize: 17`, `headlineSize = 17`, `var bodyFontSize: CGFloat = 15`).
     static func indirectFontSizeLiterals(in line: String) -> [Int] {
-        let code = stripLineComment(from: line)
+        let code = stripComments(from: line)
         var values: [Int] = []
-        var index = code.startIndex
-
-        while index < code.endIndex {
-            let character = code[index]
-            if character == "\"" {
-                index = skipStringLiteral(in: code, from: index)
-                continue
-            }
-            guard character.isLetter || character == "_" else {
-                index = code.index(after: index)
-                continue
-            }
-            let identStart = index
-            while index < code.endIndex,
-                code[index].isLetter || code[index].isNumber || code[index] == "_"
-            {
-                index = code.index(after: index)
-            }
-            let identifier = String(code[identStart..<index])
-            guard isFontSizeIdentifier(identifier) else { continue }
-
-            var afterIdent = index
-            while afterIdent < code.endIndex, code[afterIdent].isWhitespace {
-                afterIdent = code.index(after: afterIdent)
-            }
-            guard afterIdent < code.endIndex,
-                code[afterIdent] == ":" || code[afterIdent] == "="
-            else { continue }
-
-            let valueStart = code.index(after: afterIdent)
-            let valueEnd = expressionEnd(in: code, from: valueStart)
-            let slice = String(code[valueStart..<valueEnd])
-            values.append(contentsOf: integerLiterals(in: slice))
-            index = valueEnd
+        for match in propertyAssignmentSlices(in: code, matching: isFontSizeIdentifier) {
+            values.append(contentsOf: integerLiterals(in: match.slice))
         }
         return values
     }
@@ -227,18 +206,24 @@ enum SourceScanner {
         return hits
     }
 
-    /// Raw non-zero spacing/padding literal hits in a single `SourceFile`.
+    /// Raw non-zero spacing/padding literal hits in a single `SourceFile`,
+    /// including multiline `spacing:` / `rowGap` / `contentInset` assignments.
     static func rawSpacingLiteralHits(in file: SourceFile) -> [Hit] {
         let paddingHits = callSpans(in: file, matching: ["padding("]) { span in
             numberLiterals(in: span).contains { $0 != 0 }
         }
+        let normalized = normalizedLines(of: file)
+        let sanitized = stripComments(from: normalized.joined(separator: "\n"))
+        var seenLines: Set<Int> = []
         var propertyHits: [Hit] = []
-        for (index, line) in file.lines.enumerated() {
-            let code = stripLineComment(from: line)
-            guard !code.isEmpty else { continue }
-            if indirectSpacingLiterals(in: code).contains(where: { $0 != 0 }) {
-                propertyHits.append(Hit(anchor: file.anchor(index + 1), line: line))
-            }
+        for match in propertyAssignmentSlices(
+            in: sanitized, matching: { spacingPropertyNames.contains($0.lowercased()) })
+        {
+            guard numberLiterals(in: match.slice).contains(where: { $0 != 0 }),
+                seenLines.insert(match.lineNumber).inserted
+            else { continue }
+            propertyHits.append(
+                Hit(anchor: file.anchor(match.lineNumber), line: normalized[match.lineNumber - 1]))
         }
         return paddingHits + propertyHits
     }
@@ -246,14 +231,29 @@ enum SourceScanner {
     /// Numeric literals assigned to a spacing/inset property or parameter on `line`
     /// (for example `spacing: 4`, `rowGap: 6`, `contentInset: 14`).
     static func indirectSpacingLiterals(in line: String) -> [Double] {
-        let code = stripLineComment(from: line)
+        let code = stripComments(from: line)
         var values: [Double] = []
+        for match in propertyAssignmentSlices(
+            in: code, matching: { spacingPropertyNames.contains($0.lowercased()) })
+        {
+            values.append(contentsOf: numberLiterals(in: match.slice))
+        }
+        return values
+    }
+
+    private static func propertyAssignmentSlices(
+        in code: String,
+        matching identifierMatches: (String) -> Bool
+    ) -> [(lineNumber: Int, slice: String)] {
+        var matches: [(lineNumber: Int, slice: String)] = []
         var index = code.startIndex
 
         while index < code.endIndex {
             let character = code[index]
-            if character == "\"" {
-                index = skipStringLiteral(in: code, from: index)
+            if character == "#" || character == "\"",
+                let afterString = skipStringLiteralIfPresent(in: code, from: index)
+            {
+                index = afterString
                 continue
             }
             guard character.isLetter || character == "_" else {
@@ -267,30 +267,43 @@ enum SourceScanner {
                 index = code.index(after: index)
             }
             let identifier = String(code[identStart..<index])
-            guard spacingPropertyNames.contains(identifier.lowercased()) else { continue }
+            guard identifierMatches(identifier) else { continue }
 
             var afterIdent = index
-            while afterIdent < code.endIndex, code[afterIdent].isWhitespace {
+            while afterIdent < code.endIndex,
+                code[afterIdent] == " " || code[afterIdent] == "\t"
+            {
                 afterIdent = code.index(after: afterIdent)
             }
             guard afterIdent < code.endIndex,
                 code[afterIdent] == ":" || code[afterIdent] == "="
             else { continue }
+            if code[afterIdent] == "=" {
+                let next = code.index(after: afterIdent)
+                if next < code.endIndex, code[next] == "=" { continue }
+            }
 
             let valueStart = code.index(after: afterIdent)
             let valueEnd = expressionEnd(in: code, from: valueStart)
-            let slice = String(code[valueStart..<valueEnd])
-            values.append(contentsOf: numberLiterals(in: slice))
+            let lineNumber =
+                code[code.startIndex..<identStart].filter { $0 == "\n" }.count + 1
+            matches.append((lineNumber, String(code[valueStart..<valueEnd])))
             index = valueEnd
         }
-        return values
+        return matches
     }
 
     /// True when a `font(...)` call span names a raw SwiftUI semantic text style
-    /// (`.caption`, `.caption2`, `.body`, `.headline`, etc.) rather than a `HarfFont`
-    /// token or `.system(size: ...)`.
+    /// (`.caption`, `Font.caption`, `SwiftUI.Font.headline`, etc.) rather than a
+    /// `HarfFont` token or `.system(size: ...)`.
     static func isSemanticFontCall(_ span: String) -> Bool {
-        guard let argument = callArgument(of: span, prefix: "font(") else { return false }
+        guard var argument = callArgument(of: span, prefix: "font(") else { return false }
+        if argument.hasPrefix("SwiftUI.") {
+            argument = String(argument.dropFirst("SwiftUI.".count))
+        }
+        if argument.hasPrefix("Font.") {
+            argument = String(argument.dropFirst("Font".count))
+        }
         for style in semanticFontStyles {
             guard argument.hasPrefix(style) else { continue }
             let nextIndex = argument.index(argument.startIndex, offsetBy: style.count)
@@ -301,13 +314,14 @@ enum SourceScanner {
         return false
     }
 
-    /// True when a `foregroundStyle(...)` call span passes SwiftUI's system `.secondary`
+    /// True when a `foregroundStyle(...)` call span passes SwiftUI's system
+    /// `.secondary` / `Color.secondary` / `HierarchicalShapeStyle.secondary`
     /// style rather than a `Color.ink*` token.
     static func usesSecondaryForegroundStyle(_ span: String) -> Bool {
         guard let argument = callArgument(of: span, prefix: "foregroundStyle(") else {
             return false
         }
-        return topLevelArguments(in: argument).contains { $0 == ".secondary" }
+        return topLevelArguments(in: argument).contains { secondaryStyleTokens.contains($0) }
     }
 
     private static func topLevelArguments(in text: String) -> [String] {
@@ -336,6 +350,14 @@ enum SourceScanner {
         ".body", ".callout", ".footnote", ".caption", ".caption2",
     ]
 
+    private static let secondaryStyleTokens: Set<String> = [
+        ".secondary",
+        "Color.secondary",
+        "SwiftUI.Color.secondary",
+        "HierarchicalShapeStyle.secondary",
+        "SwiftUI.HierarchicalShapeStyle.secondary",
+    ]
+
     private static let spacingPropertyNames: Set<String> = [
         "spacing", "rowgap", "contentinset",
     ]
@@ -356,36 +378,188 @@ enum SourceScanner {
         return trimmed.hasPrefix("//") || trimmed.hasPrefix("///") || trimmed.hasPrefix("*")
     }
 
-    private static func stripLineComment(from line: String) -> String {
-        if isCommentOnlyLine(line) { return "" }
-        var index = line.startIndex
-        var inString = false
-        while index < line.endIndex {
-            let character = line[index]
-            if inString {
-                if character == "\\" {
-                    let next = line.index(after: index)
-                    index = next < line.endIndex ? line.index(after: next) : line.endIndex
+    private static func normalizeLineEndings(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+    }
+
+    private static func normalizedLines(of file: SourceFile) -> [String] {
+        normalizeLineEndings(file.lines.joined(separator: "\n")).components(separatedBy: "\n")
+    }
+
+    private struct StringContext {
+        let hashCount: Int
+        let isMultiline: Bool
+        var interpolationParenDepth: Int
+    }
+
+    private static func matchHashes(
+        in text: String, from start: String.Index, count: Int
+    ) -> String.Index? {
+        var cursor = start
+        for _ in 0..<count {
+            guard cursor < text.endIndex, text[cursor] == "#" else { return nil }
+            cursor = text.index(after: cursor)
+        }
+        return cursor
+    }
+
+    private static func matchTripleQuote(in text: String, from start: String.Index) -> String.Index?
+    {
+        var cursor = start
+        for _ in 0..<3 {
+            guard cursor < text.endIndex, text[cursor] == "\"" else { return nil }
+            cursor = text.index(after: cursor)
+        }
+        return cursor
+    }
+
+    /// Strips `//` line comments and nested `/* ... */` block comments across a
+    /// normalized Swift source string, preserving newline characters so 1-based
+    /// line anchors remain exact, preserving a separating space for each block
+    /// comment so adjacent tokens never merge, and tracking nested string
+    /// interpolations so comment markers inside embedded strings never hide
+    /// following code.
+    private static func stripComments(from rawText: String) -> String {
+        let text = normalizeLineEndings(rawText)
+        var output = ""
+        output.reserveCapacity(text.count)
+        var index = text.startIndex
+        var blockDepth = 0
+        var inLineComment = false
+        var stringStack: [StringContext] = []
+
+        while index < text.endIndex {
+            let character = text[index]
+            let next = text.index(after: index)
+
+            if inLineComment {
+                if character == "\n" {
+                    inLineComment = false
+                    output.append("\n")
+                }
+                index = next
+                continue
+            }
+
+            if blockDepth > 0 {
+                if character == "\n" {
+                    output.append("\n")
+                    index = next
                     continue
                 }
-                if character == "\"" { inString = false }
-                index = line.index(after: index)
+                if character == "/", next < text.endIndex, text[next] == "*" {
+                    blockDepth += 1
+                    index = text.index(after: next)
+                    continue
+                }
+                if character == "*", next < text.endIndex, text[next] == "/" {
+                    blockDepth -= 1
+                    if blockDepth == 0 {
+                        output.append(" ")
+                    }
+                    index = text.index(after: next)
+                    continue
+                }
+                index = next
                 continue
             }
-            if character == "\"" {
-                inString = true
-                index = line.index(after: index)
+
+            if let top = stringStack.last, top.interpolationParenDepth == 0 {
+                if character == "\\",
+                    let afterHashes = matchHashes(in: text, from: next, count: top.hashCount),
+                    afterHashes < text.endIndex
+                {
+                    if text[afterHashes] == "(" {
+                        let afterOpen = text.index(after: afterHashes)
+                        output.append(contentsOf: text[index..<afterOpen])
+                        stringStack[stringStack.count - 1].interpolationParenDepth = 1
+                        index = afterOpen
+                        continue
+                    }
+                    let afterEscaped = text.index(after: afterHashes)
+                    output.append(contentsOf: text[index..<afterEscaped])
+                    index = afterEscaped
+                    continue
+                }
+
+                if top.isMultiline,
+                    let afterQuotes = matchTripleQuote(in: text, from: index),
+                    let afterClosing = matchHashes(
+                        in: text, from: afterQuotes, count: top.hashCount)
+                {
+                    output.append(contentsOf: text[index..<afterClosing])
+                    stringStack.removeLast()
+                    index = afterClosing
+                    continue
+                }
+
+                if !top.isMultiline {
+                    if character == "\"",
+                        let afterClosing = matchHashes(in: text, from: next, count: top.hashCount)
+                    {
+                        output.append(contentsOf: text[index..<afterClosing])
+                        stringStack.removeLast()
+                        index = afterClosing
+                        continue
+                    }
+                    if character == "\n" {
+                        output.append(character)
+                        stringStack.removeLast()
+                        index = next
+                        continue
+                    }
+                }
+
+                output.append(character)
+                index = next
                 continue
             }
-            if character == "/" {
-                let next = line.index(after: index)
-                if next < line.endIndex, line[next] == "/" {
-                    return String(line[line.startIndex..<index])
+
+            // Code mode (top-level or inside a string interpolation).
+            if !stringStack.isEmpty {
+                if character == "(" {
+                    stringStack[stringStack.count - 1].interpolationParenDepth += 1
+                    output.append(character)
+                    index = next
+                    continue
+                }
+                if character == ")" {
+                    stringStack[stringStack.count - 1].interpolationParenDepth -= 1
+                    output.append(character)
+                    index = next
+                    continue
                 }
             }
-            index = line.index(after: index)
+
+            // Check for string literal start (plain, multiline, or `#`-delimited).
+            if character == "#" || character == "\"",
+                let start = matchStringStart(in: text, from: index)
+            {
+                output.append(contentsOf: text[index..<start.bodyStart])
+                stringStack.append(start.context)
+                index = start.bodyStart
+                continue
+            }
+
+            if character == "/", next < text.endIndex {
+                if text[next] == "/" {
+                    inLineComment = true
+                    index = text.index(after: next)
+                    continue
+                }
+                if text[next] == "*" {
+                    blockDepth = 1
+                    index = text.index(after: next)
+                    continue
+                }
+            }
+
+            output.append(character)
+            index = next
         }
-        return line
+        return output
     }
 
     private static func nextPrefixMatch(
@@ -413,22 +587,78 @@ enum SourceScanner {
     }
 
     private static func isInsideStringLiteral(at target: String.Index, in text: String) -> Bool {
-        let lineStart =
-            text[text.startIndex..<target].lastIndex(of: "\n").map { text.index(after: $0) }
-            ?? text.startIndex
-        var index = lineStart
-        var inString = false
+        var index = text.startIndex
+        var stringStack: [StringContext] = []
+
         while index < target {
             let character = text[index]
-            if inString && character == "\\" {
-                let next = text.index(after: index)
-                index = next < target ? text.index(after: next) : target
+            let next = text.index(after: index)
+
+            if let top = stringStack.last, top.interpolationParenDepth == 0 {
+                if character == "\\",
+                    let afterHashes = matchHashes(in: text, from: next, count: top.hashCount),
+                    afterHashes < text.endIndex
+                {
+                    if text[afterHashes] == "(" {
+                        stringStack[stringStack.count - 1].interpolationParenDepth = 1
+                        index = text.index(after: afterHashes)
+                        continue
+                    }
+                    index = text.index(after: afterHashes)
+                    continue
+                }
+                if top.isMultiline,
+                    let afterQuotes = matchTripleQuote(in: text, from: index),
+                    let afterClosing = matchHashes(
+                        in: text, from: afterQuotes, count: top.hashCount)
+                {
+                    stringStack.removeLast()
+                    index = afterClosing
+                    continue
+                }
+                if !top.isMultiline {
+                    if character == "\"",
+                        let afterClosing = matchHashes(in: text, from: next, count: top.hashCount)
+                    {
+                        stringStack.removeLast()
+                        index = afterClosing
+                        continue
+                    }
+                    if character == "\n" {
+                        stringStack.removeLast()
+                        index = next
+                        continue
+                    }
+                }
+                index = next
                 continue
             }
-            if character == "\"" { inString.toggle() }
-            index = text.index(after: index)
+
+            if !stringStack.isEmpty {
+                if character == "(" {
+                    stringStack[stringStack.count - 1].interpolationParenDepth += 1
+                    index = next
+                    continue
+                }
+                if character == ")" {
+                    stringStack[stringStack.count - 1].interpolationParenDepth -= 1
+                    index = next
+                    continue
+                }
+            }
+
+            if character == "#" || character == "\"",
+                let start = matchStringStart(in: text, from: index)
+            {
+                stringStack.append(start.context)
+                index = start.bodyStart
+                continue
+            }
+
+            index = next
         }
-        return inString
+
+        return stringStack.last.map { $0.interpolationParenDepth == 0 } ?? false
     }
 
     private static func balancedParenEnd(
@@ -438,8 +668,10 @@ enum SourceScanner {
         var depth = 1
         while index < text.endIndex, depth > 0 {
             let character = text[index]
-            if character == "\"" {
-                index = skipStringLiteral(in: text, from: index)
+            if character == "#" || character == "\"",
+                let afterString = skipStringLiteralIfPresent(in: text, from: index)
+            {
+                index = afterString
                 continue
             }
             if character == "(" { depth += 1 }
@@ -449,18 +681,98 @@ enum SourceScanner {
         return index
     }
 
-    private static func skipStringLiteral(in text: String, from quote: String.Index) -> String.Index
-    {
-        var index = text.index(after: quote)
-        while index < text.endIndex {
+    private static func matchStringStart(
+        in text: String, from start: String.Index
+    ) -> (context: StringContext, bodyStart: String.Index)? {
+        var hashScan = start
+        var hashCount = 0
+        while hashScan < text.endIndex, text[hashScan] == "#" {
+            hashCount += 1
+            hashScan = text.index(after: hashScan)
+        }
+        guard hashScan < text.endIndex, text[hashScan] == "\"" else { return nil }
+        if let afterTriple = matchTripleQuote(in: text, from: hashScan) {
+            return (
+                StringContext(hashCount: hashCount, isMultiline: true, interpolationParenDepth: 0),
+                afterTriple
+            )
+        }
+        return (
+            StringContext(hashCount: hashCount, isMultiline: false, interpolationParenDepth: 0),
+            text.index(after: hashScan)
+        )
+    }
+
+    private static func skipStringLiteralIfPresent(
+        in text: String, from start: String.Index
+    ) -> String.Index? {
+        guard let initial = matchStringStart(in: text, from: start) else { return nil }
+        var index = initial.bodyStart
+        var stringStack = [initial.context]
+
+        while index < text.endIndex, let top = stringStack.last {
             let character = text[index]
-            if character == "\\" {
-                let next = text.index(after: index)
-                index = next < text.endIndex ? text.index(after: next) : text.endIndex
+            let next = text.index(after: index)
+
+            if top.interpolationParenDepth == 0 {
+                if character == "\\",
+                    let afterHashes = matchHashes(in: text, from: next, count: top.hashCount),
+                    afterHashes < text.endIndex
+                {
+                    if text[afterHashes] == "(" {
+                        stringStack[stringStack.count - 1].interpolationParenDepth = 1
+                        index = text.index(after: afterHashes)
+                        continue
+                    }
+                    index = text.index(after: afterHashes)
+                    continue
+                }
+                if top.isMultiline,
+                    let afterQuotes = matchTripleQuote(in: text, from: index),
+                    let afterClosing = matchHashes(
+                        in: text, from: afterQuotes, count: top.hashCount)
+                {
+                    stringStack.removeLast()
+                    index = afterClosing
+                    continue
+                }
+                if !top.isMultiline {
+                    if character == "\"",
+                        let afterClosing = matchHashes(in: text, from: next, count: top.hashCount)
+                    {
+                        stringStack.removeLast()
+                        index = afterClosing
+                        continue
+                    }
+                    if character == "\n" {
+                        stringStack.removeLast()
+                        index = next
+                        continue
+                    }
+                }
+                index = next
                 continue
             }
-            index = text.index(after: index)
-            if character == "\"" { break }
+
+            // Inside an interpolation expression.
+            if character == "(" {
+                stringStack[stringStack.count - 1].interpolationParenDepth += 1
+                index = next
+                continue
+            }
+            if character == ")" {
+                stringStack[stringStack.count - 1].interpolationParenDepth -= 1
+                index = next
+                continue
+            }
+            if character == "#" || character == "\"",
+                let nested = matchStringStart(in: text, from: index)
+            {
+                stringStack.append(nested.context)
+                index = nested.bodyStart
+                continue
+            }
+            index = next
         }
         return index
     }
@@ -468,10 +780,14 @@ enum SourceScanner {
     private static func expressionEnd(in text: String, from start: String.Index) -> String.Index {
         var index = start
         var parenDepth = 0
+        var lastNonWhitespace: Character?
         while index < text.endIndex {
             let character = text[index]
-            if character == "\"" {
-                index = skipStringLiteral(in: text, from: index)
+            if character == "#" || character == "\"",
+                let afterString = skipStringLiteralIfPresent(in: text, from: index)
+            {
+                index = afterString
+                lastNonWhitespace = "\""
                 continue
             }
             if character == "(" { parenDepth += 1 }
@@ -480,6 +796,20 @@ enum SourceScanner {
                 parenDepth -= 1
             }
             if parenDepth == 0, character == "," || character == "}" || character == ";" { break }
+            if parenDepth == 0, character == "\n" {
+                let continues =
+                    lastNonWhitespace == nil
+                    || lastNonWhitespace == "="
+                    || lastNonWhitespace == ":"
+                    || lastNonWhitespace == "?"
+                    || lastNonWhitespace == "+"
+                    || lastNonWhitespace == "-"
+                    || lastNonWhitespace == "*"
+                    || lastNonWhitespace == "/"
+                if !continues { break }
+            } else if !character.isWhitespace {
+                lastNonWhitespace = character
+            }
             index = text.index(after: index)
         }
         return index
