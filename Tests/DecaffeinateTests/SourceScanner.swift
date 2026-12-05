@@ -159,7 +159,7 @@ enum SourceScanner {
         in file: SourceFile,
         where predicate: ([Int]) -> Bool
     ) -> [Hit] {
-        let sanitized = file.lines.map(stripLineComment(from:)).joined(separator: "\n")
+        let sanitized = stripComments(from: file)
         var valuesByLine: [Int: [Int]] = [:]
         var lineOrder: [Int] = []
         for match in propertyAssignmentSlices(in: sanitized, matching: isFontSizeIdentifier) {
@@ -210,7 +210,7 @@ enum SourceScanner {
         let paddingHits = callSpans(in: file, matching: ["padding("]) { span in
             numberLiterals(in: span).contains { $0 != 0 }
         }
-        let sanitized = file.lines.map(stripLineComment(from:)).joined(separator: "\n")
+        let sanitized = stripComments(from: file)
         var seenLines: Set<Int> = []
         var propertyHits: [Hit] = []
         for match in propertyAssignmentSlices(
@@ -273,6 +273,10 @@ enum SourceScanner {
             guard afterIdent < code.endIndex,
                 code[afterIdent] == ":" || code[afterIdent] == "="
             else { continue }
+            if code[afterIdent] == "=" {
+                let next = code.index(after: afterIdent)
+                if next < code.endIndex, code[next] == "=" { continue }
+            }
 
             let valueStart = code.index(after: afterIdent)
             let valueEnd = expressionEnd(in: code, from: valueStart)
@@ -367,6 +371,89 @@ enum SourceScanner {
     private static func isCommentOnlyLine(_ line: String) -> Bool {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         return trimmed.hasPrefix("//") || trimmed.hasPrefix("///") || trimmed.hasPrefix("*")
+    }
+
+    /// Strips `//` line comments and nested `/* ... */` block comments across a
+    /// whole `SourceFile`, preserving newline characters so 1-based line anchors
+    /// remain exact and keeping string literals intact.
+    private static func stripComments(from file: SourceFile) -> String {
+        let text = file.lines.joined(separator: "\n")
+        var output = ""
+        output.reserveCapacity(text.count)
+        var index = text.startIndex
+        var blockDepth = 0
+        var inLineComment = false
+        var inString = false
+
+        while index < text.endIndex {
+            let character = text[index]
+            let next = text.index(after: index)
+
+            if inLineComment {
+                if character == "\n" {
+                    inLineComment = false
+                    output.append("\n")
+                }
+                index = next
+                continue
+            }
+
+            if blockDepth > 0 {
+                if character == "\n" {
+                    output.append("\n")
+                    index = next
+                    continue
+                }
+                if character == "/", next < text.endIndex, text[next] == "*" {
+                    blockDepth += 1
+                    index = text.index(after: next)
+                    continue
+                }
+                if character == "*", next < text.endIndex, text[next] == "/" {
+                    blockDepth -= 1
+                    index = text.index(after: next)
+                    continue
+                }
+                index = next
+                continue
+            }
+
+            if inString {
+                output.append(character)
+                if character == "\\", next < text.endIndex {
+                    output.append(text[next])
+                    index = text.index(after: next)
+                    continue
+                }
+                if character == "\"" { inString = false }
+                index = next
+                continue
+            }
+
+            if character == "\"" {
+                inString = true
+                output.append(character)
+                index = next
+                continue
+            }
+
+            if character == "/", next < text.endIndex {
+                if text[next] == "/" {
+                    inLineComment = true
+                    index = text.index(after: next)
+                    continue
+                }
+                if text[next] == "*" {
+                    blockDepth = 1
+                    index = text.index(after: next)
+                    continue
+                }
+            }
+
+            output.append(character)
+            index = next
+        }
+        return output
     }
 
     private static func stripLineComment(from line: String) -> String {

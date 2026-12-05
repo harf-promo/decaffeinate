@@ -169,6 +169,7 @@ final class ProcessProvenanceResolver {
     private func pruneInactive(retaining activePIDs: Set<pid_t>) -> Bool {
         let before = cache.count
         cache = cache.filter { activePIDs.contains($0.key) }
+        inFlight = inFlight.filter { activePIDs.contains($0.key) }
         return cache.count != before
     }
 
@@ -222,6 +223,9 @@ final class ProcessProvenanceResolver {
         let completedAt = now()
         var changed = false
         for (pid, outcome) in results {
+            // Drop stale completions whose PID left the active set or whose
+            // refresh token was superseded/cancelled while the detached walk ran.
+            guard inFlight[pid] == token else { continue }
             switch outcome {
             case .gone:
                 if cache.removeValue(forKey: pid) != nil {

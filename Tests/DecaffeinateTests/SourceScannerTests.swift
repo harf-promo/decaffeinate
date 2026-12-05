@@ -293,6 +293,13 @@ final class SourceScannerTests: XCTestCase {
                 "    )",
                 "    static let compliant: CGFloat =",
                 "        16",
+                "    /* static let bodyFontSize: CGFloat =",
+                "        15 */",
+                "    func check(_ titleFontSize: CGFloat) -> Bool {",
+                "        if titleFontSize ==",
+                "            15 { return true }",
+                "        return false",
+                "    }",
                 "}",
             ]
         )
@@ -322,6 +329,13 @@ final class SourceScannerTests: XCTestCase {
                 "    }",
                 "    static let rowGap: CGFloat =",
                 "        14",
+                "    /* let spacing =",
+                "        6 */",
+                "    func check(_ spacing: CGFloat) -> Bool {",
+                "        if spacing ==",
+                "            2 { return true }",
+                "        return false",
+                "    }",
                 "}",
             ]
         )
