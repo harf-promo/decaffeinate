@@ -414,4 +414,55 @@ final class SourceScannerTests: XCTestCase {
         }
         XCTAssertEqual(fontHits.map(\.anchor), ["Views/NestedInterpolationSample.swift:6"])
     }
+
+    func testRawStringWithQuoteAndFakeAssignmentDoesNotTriggerOrSwallowNextLine() {
+        let file = SourceScanner.SourceFile(
+            relativePath: "Views/RawStringSample.swift",
+            lines: [
+                ##"let sample = #"literal " // spacing = 6"#"##,
+                "let rowGap = 14",
+                "let titleFontSize = 15",
+            ]
+        )
+
+        let spacingHits = SourceScanner.rawSpacingLiteralHits(in: file)
+        XCTAssertEqual(spacingHits.map(\.anchor), ["Views/RawStringSample.swift:2"])
+
+        let fontHits = SourceScanner.indirectFontSizeHits(in: file) { sizes in
+            sizes.contains { !Self.typeLadder.contains($0) }
+        }
+        XCTAssertEqual(fontHits.map(\.anchor), ["Views/RawStringSample.swift:3"])
+    }
+
+    func testNestedRawInterpolationWithInnerQuoteDoesNotHideSameLineDeclaration() {
+        let file = SourceScanner.SourceFile(
+            relativePath: "Views/NestedRawInterpolationSample.swift",
+            lines: [
+                ##"let sample = #"outer \#(String(#"inner " spacing = 6"#)) tail"#; let rowGap = 14; let titleFontSize = 15"##
+            ]
+        )
+
+        let spacingHits = SourceScanner.rawSpacingLiteralHits(in: file)
+        XCTAssertEqual(
+            spacingHits.map(\.anchor), ["Views/NestedRawInterpolationSample.swift:1"])
+
+        let fontHits = SourceScanner.indirectFontSizeHits(in: file) { sizes in
+            sizes.contains { !Self.typeLadder.contains($0) }
+        }
+        XCTAssertEqual(
+            fontHits.map(\.anchor), ["Views/NestedRawInterpolationSample.swift:1"])
+    }
+
+    func testNestedStringInterpolationWithLineCommentDoesNotHideSameLinePaddingCall() {
+        let file = SourceScanner.SourceFile(
+            relativePath: "Views/NestedInterpolationPaddingSample.swift",
+            lines: [
+                "let sample = \"outer \\(String(\"embedded // x\")) tail\"; view.padding(6)"
+            ]
+        )
+
+        let spacingHits = SourceScanner.rawSpacingLiteralHits(in: file)
+        XCTAssertEqual(
+            spacingHits.map(\.anchor), ["Views/NestedInterpolationPaddingSample.swift:1"])
+    }
 }
