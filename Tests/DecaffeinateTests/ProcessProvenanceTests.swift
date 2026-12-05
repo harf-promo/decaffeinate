@@ -326,4 +326,103 @@ final class ProcessProvenanceTests: XCTestCase {
         XCTAssertNil(resolver.cachedProvenance(for: 30))
         XCTAssertEqual(resolver.cachedEntryCount, 0)
     }
+
+    func testOffTickRefreshPrunesInactivePIDSoReuseWithinTTLDoesNotReturnStaleOrigin() async {
+        let intro = FakeProcessIntrospector()
+        intro.add(
+            30, ppid: 20, name: "caffeinate", cwd: "/Users/me/dev/a", argv: ["caffeinate", "-i"],
+            startTime: 100)
+        intro.add(20, ppid: 1, name: "2.1.183", argv: ["claude"])
+        let clock = MutableClock()
+        let resolver = ProcessProvenanceResolver(introspector: intro, now: { clock.date })
+
+        _ = await resolver.refresh(for: [30])
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originDisplayName, "Claude Code")
+
+        // PID 30 exits and disappears from the active assertion set (well within the 5 s TTL).
+        clock.date += 1
+        let pruned = await resolver.refresh(for: [])
+        XCTAssertTrue(pruned, "evicting an inactive PID should report a cache change")
+        XCTAssertNil(resolver.cachedProvenance(for: 30))
+        XCTAssertEqual(resolver.cachedEntryCount, 0)
+
+        // Still within the original 5 s TTL, a different process reuses PID 30.
+        clock.date += 1
+        intro.add(
+            30, ppid: 1, name: "Safari", bundleID: "com.apple.Safari", regularApp: "Safari",
+            startTime: 250)
+        XCTAssertNil(
+            resolver.cachedProvenance(for: 30),
+            "reused PID must not inherit the exited process's cached origin")
+
+        let resolved = await resolver.refresh(for: [30])
+        XCTAssertTrue(resolved)
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originApp?.name, "Safari")
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originKind, .guiApp)
+    }
+
+    func testCancelPendingRefreshesClearsInFlightImmediately() async {
+        let gate = BlockingIntrospector()
+        gate.add(30, ppid: 1, name: "Safari", bundleID: "com.apple.Safari", regularApp: "Safari")
+        let resolver = ProcessProvenanceResolver(introspector: gate)
+
+        resolver.scheduleRefresh(for: [30]) {}
+        gate.waitUntilEntered(timeout: 2)
+        XCTAssertEqual(resolver.inFlightCount, 1)
+
+        // Cancelling pending refreshes must clear inFlight immediately without
+        // waiting for the blocked detached task to finish.
+        resolver.cancelPendingRefreshes()
+        XCTAssertEqual(resolver.inFlightCount, 0)
+
+        gate.release()
+        let changed = await resolver.refresh(for: [30])
+        XCTAssertTrue(changed)
+        XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originApp?.name, "Safari")
+        XCTAssertEqual(resolver.inFlightCount, 0)
+    }
+}
+
+private final class BlockingIntrospector: ProcessIntrospecting, @unchecked Sendable {
+    private let lock = NSLock()
+    private let entered = DispatchSemaphore(value: 0)
+    private let gate = DispatchSemaphore(value: 0)
+    private var shouldBlock = true
+    private let inner = FakeProcessIntrospector()
+
+    func add(
+        _ pid: pid_t,
+        ppid: pid_t,
+        name: String,
+        bundleID: String? = nil,
+        regularApp: String? = nil
+    ) {
+        inner.add(pid, ppid: ppid, name: name, bundleID: bundleID, regularApp: regularApp)
+    }
+
+    func waitUntilEntered(timeout: TimeInterval) {
+        _ = entered.wait(timeout: .now() + timeout)
+    }
+
+    func release() {
+        lock.lock()
+        shouldBlock = false
+        lock.unlock()
+        gate.signal()
+    }
+
+    func facts(for pid: pid_t) -> ProcessFacts? {
+        lock.lock()
+        let block = shouldBlock
+        lock.unlock()
+        if block {
+            entered.signal()
+            _ = gate.wait(timeout: .now() + 2)
+        }
+        return inner.facts(for: pid)
+    }
+
+    func ttyName(forDev dev: UInt32) -> String? { inner.ttyName(forDev: dev) }
+    func cwd(for pid: pid_t) -> String? { inner.cwd(for: pid) }
+    func argv(for pid: pid_t) -> [String] { inner.argv(for: pid) }
 }

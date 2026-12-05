@@ -49,6 +49,8 @@ extension Color {
     static let accentText = Color(light: 0x3D5A14, dark: 0x9BC952)
     /// grey-900 — the ONLY legal foreground on a green field (never theme-flips).
     static let onGreen = Color(hex: 0x1A1B1D)
+    /// Pressed button label on `greenPress` (`0x5A8228`).
+    static let onGreenPress = Color.paper
 
     // ── Ink (text) — theme-aware ──
     static let ink1 = Color(light: 0x1A1B1D, dark: 0xF2F2F3)
@@ -304,9 +306,9 @@ private struct HarfButtonBody: View {
     private var fg: Color {
         guard enabled else { return .inkDisabled }
         switch variant {
-        case .primary: return .paper
-        case .accent: return pressed ? .paper : .onGreen
-        case .ghost: return (hovering || pressed) ? .paper : .ink1
+        case .primary: return pressed ? .onGreenPress : .paper
+        case .accent: return pressed ? .onGreenPress : .onGreen
+        case .ghost: return pressed ? .onGreenPress : (hovering ? .paper : .ink1)
         case .destructive: return (hovering || pressed) ? .paper : .criticalDeep
         case .text: return .ink1
         }

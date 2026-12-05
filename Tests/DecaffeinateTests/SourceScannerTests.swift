@@ -215,4 +215,124 @@ final class SourceScannerTests: XCTestCase {
             ]
         )
     }
+
+    func testSemanticFontScanCatchesQualifiedFontSpellings() {
+        let file = SourceScanner.SourceFile(
+            relativePath: "Views/QualifiedFontSample.swift",
+            lines: [
+                "struct QualifiedFontSample: View {",
+                "    var body: some View {",
+                "        VStack {",
+                "            Text(\"a\").font(Font.caption)",
+                "            Text(\"b\").font(SwiftUI.Font.headline)",
+                "            Text(\"c\").font(Font.body.weight(.medium))",
+                "            Text(\"ok1\").font(HarfFont.caption)",
+                "            Text(\"ok2\").font(Font.system(size: 12))",
+                "        }",
+                "    }",
+                "}",
+            ]
+        )
+
+        let hits = SourceScanner.callSpans(in: file, matching: ["font("]) {
+            SourceScanner.isSemanticFontCall($0)
+        }
+
+        XCTAssertEqual(
+            hits.map(\.anchor),
+            [
+                "Views/QualifiedFontSample.swift:4",
+                "Views/QualifiedFontSample.swift:5",
+                "Views/QualifiedFontSample.swift:6",
+            ]
+        )
+    }
+
+    func testSecondaryForegroundStyleScanCatchesQualifiedSecondarySpellings() {
+        let file = SourceScanner.SourceFile(
+            relativePath: "Views/QualifiedStyleSample.swift",
+            lines: [
+                "struct QualifiedStyleSample: View {",
+                "    var body: some View {",
+                "        VStack {",
+                "            Text(\"a\").foregroundStyle(Color.secondary)",
+                "            Text(\"b\").foregroundStyle(SwiftUI.Color.secondary)",
+                "            Text(\"c\").foregroundStyle(HierarchicalShapeStyle.secondary)",
+                "            Text(\"ok1\").foregroundStyle(Color.ink3)",
+                "            Text(\"ok2\").foregroundStyle(Rank.secondary == .secondary ? Color.ink1 : Color.ink2)",
+                "        }",
+                "    }",
+                "}",
+            ]
+        )
+
+        let hits = SourceScanner.callSpans(in: file, matching: ["foregroundStyle("]) {
+            SourceScanner.usesSecondaryForegroundStyle($0)
+        }
+
+        XCTAssertEqual(
+            hits.map(\.anchor),
+            [
+                "Views/QualifiedStyleSample.swift:4",
+                "Views/QualifiedStyleSample.swift:5",
+                "Views/QualifiedStyleSample.swift:6",
+            ]
+        )
+    }
+
+    func testIndirectFontSizeAndSpacingScansCatchMultilineAssignments() {
+        let fontFile = SourceScanner.SourceFile(
+            relativePath: "Views/MultilineFontSample.swift",
+            lines: [
+                "struct MultilineFontSample {",
+                "    static let titleFontSize: CGFloat =",
+                "        15",
+                "    static let custom = ThemeSample(",
+                "        headlineSize:",
+                "            17",
+                "    )",
+                "    static let compliant: CGFloat =",
+                "        16",
+                "}",
+            ]
+        )
+
+        let fontHits = SourceScanner.indirectFontSizeHits(in: fontFile) { sizes in
+            sizes.contains { !Self.typeLadder.contains($0) }
+        }
+        XCTAssertEqual(
+            fontHits.map(\.anchor),
+            [
+                "Views/MultilineFontSample.swift:2",
+                "Views/MultilineFontSample.swift:5",
+            ]
+        )
+
+        let spacingFile = SourceScanner.SourceFile(
+            relativePath: "Views/MultilineSpacingSample.swift",
+            lines: [
+                "struct MultilineSpacingSample: View {",
+                "    var body: some View {",
+                "        VStack(",
+                "            spacing:",
+                "                6",
+                "        ) {",
+                "            EmptyView()",
+                "        }",
+                "    }",
+                "    static let rowGap: CGFloat =",
+                "        14",
+                "}",
+            ]
+        )
+
+        let spacingHits = SourceScanner.rawSpacingLiteralHits(in: spacingFile)
+        XCTAssertEqual(
+            spacingHits.map(\.anchor),
+            [
+                "Views/MultilineSpacingSample.swift:4",
+                "Views/MultilineSpacingSample.swift:10",
+            ]
+        )
+    }
 }
