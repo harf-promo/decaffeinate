@@ -56,9 +56,11 @@ final class ProcessProvenanceResolver {
     }
 
     private var cache: [pid_t: CacheEntry] = [:]
-    /// PIDs currently being resolved off-actor, preventing duplicate concurrent
-    /// walks for the same holder across consecutive 1 Hz ticks.
-    private var inFlight: Set<pid_t> = []
+    /// PIDs currently being resolved off-actor, keyed to the refresh token that
+    /// started them so duplicate concurrent walks are suppressed while
+    /// `cancelPendingRefreshes()` can clear `inFlight` immediately without a
+    /// stale task later removing a newer refresh's entry.
+    private var inFlight: [pid_t: UUID] = [:]
     /// Active background refresh tasks, cancelled on `cancelPendingRefreshes()`.
     private var refreshTasks: [UUID: Task<Void, Never>] = [:]
     /// Entries are only evicted on re-lookup of the same pid — but a vanished
@@ -108,40 +110,50 @@ final class ProcessProvenanceResolver {
     }
 
     /// Schedule off-actor provenance resolution for any active PIDs that are
-    /// uncached or past `ttl` (and not already in flight). Calls `onUpdate` on
-    /// the main actor if any cached entry is added, replaced, or evicted.
+    /// uncached or past `ttl` (and not already in flight). Prunes cached entries
+    /// for PIDs no longer in `pids` so an exited-and-reused PID cannot inherit a
+    /// stale origin across the TTL window. Calls `onUpdate` on the main actor if
+    /// any cached entry is added, replaced, or evicted.
     func scheduleRefresh(for pids: Set<pid_t>, onUpdate: @escaping @MainActor () -> Void) {
         sweepIfDue()
+        let pruned = pruneInactive(retaining: pids)
         let due = collectDue(for: pids)
-        guard !due.isEmpty else { return }
-        for item in due { inFlight.insert(item.pid) }
+        guard !due.isEmpty else {
+            if pruned { onUpdate() }
+            return
+        }
         let token = UUID()
+        for item in due { inFlight[item.pid] = token }
         let task = Task { [weak self] in
             guard let self else { return }
             defer { self.refreshTasks.removeValue(forKey: token) }
-            let changed = await self.runRefresh(due: due)
-            if changed, !Task.isCancelled {
+            let changed = await self.runRefresh(due: due, token: token)
+            if (pruned || changed), !Task.isCancelled {
                 onUpdate()
             }
         }
         refreshTasks[token] = task
     }
 
-    /// Off-actor refresh for the given active PIDs. Runs all
-    /// `ProcessIntrospecting` calls in a detached utility task and merges
-    /// results back onto the main actor. Returns `true` if the cache changed.
+    /// Off-actor refresh for the given active PIDs. Prunes inactive cached PIDs,
+    /// runs all `ProcessIntrospecting` calls in a detached utility task, and
+    /// merges results back onto the main actor. Returns `true` if the cache changed.
     @discardableResult
     func refresh(for pids: Set<pid_t>) async -> Bool {
         sweepIfDue()
+        let pruned = pruneInactive(retaining: pids)
         let due = collectDue(for: pids)
-        guard !due.isEmpty else { return false }
-        for item in due { inFlight.insert(item.pid) }
-        return await runRefresh(due: due)
+        guard !due.isEmpty else { return pruned }
+        let token = UUID()
+        for item in due { inFlight[item.pid] = token }
+        let changed = await runRefresh(due: due, token: token)
+        return pruned || changed
     }
 
     func cancelPendingRefreshes() {
         for task in refreshTasks.values { task.cancel() }
         refreshTasks.removeAll()
+        inFlight.removeAll()
     }
 
     /// Test hook: deterministically await all currently scheduled off-tick refreshes.
@@ -154,12 +166,18 @@ final class ProcessProvenanceResolver {
         }
     }
 
+    private func pruneInactive(retaining activePIDs: Set<pid_t>) -> Bool {
+        let before = cache.count
+        cache = cache.filter { activePIDs.contains($0.key) }
+        return cache.count != before
+    }
+
     private func collectDue(for pids: Set<pid_t>) -> [(pid: pid_t, cachedStartTime: TimeInterval?)]
     {
         let t = now()
         var due: [(pid: pid_t, cachedStartTime: TimeInterval?)] = []
         for pid in pids {
-            guard !inFlight.contains(pid) else { continue }
+            guard inFlight[pid] == nil else { continue }
             if let entry = cache[pid] {
                 if t.timeIntervalSince(entry.at) >= ttl {
                     due.append((pid, entry.startTime))
@@ -171,9 +189,14 @@ final class ProcessProvenanceResolver {
         return due
     }
 
-    private func runRefresh(due: [(pid: pid_t, cachedStartTime: TimeInterval?)]) async -> Bool {
+    private func runRefresh(
+        due: [(pid: pid_t, cachedStartTime: TimeInterval?)],
+        token: UUID
+    ) async -> Bool {
         defer {
-            for item in due { inFlight.remove(item.pid) }
+            for item in due where inFlight[item.pid] == token {
+                inFlight.removeValue(forKey: item.pid)
+            }
         }
         let introspector = self.introspector
         let maxDepth = self.maxDepth

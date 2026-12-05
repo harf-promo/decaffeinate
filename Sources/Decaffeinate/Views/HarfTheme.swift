@@ -49,8 +49,9 @@ extension Color {
     static let accentText = Color(light: 0x3D5A14, dark: 0x9BC952)
     /// grey-900 — the ONLY legal foreground on a green field (never theme-flips).
     static let onGreen = Color(hex: 0x1A1B1D)
-    /// Pressed button label on `greenPress` (`0x5A8228`).
-    static let onGreenPress = Color.paper
+    /// Fixed white foreground on `greenPress` (`0x5A8228`) — 4.73:1 WCAG AA in
+    /// both light and dark appearances (never theme-flips, matching `greenPress`).
+    static let onGreenPress = Color(hex: 0xFFFFFF)
 
     // ── Ink (text) — theme-aware ──
     static let ink1 = Color(light: 0x1A1B1D, dark: 0xF2F2F3)

@@ -153,18 +153,27 @@ enum SourceScanner {
         return hits
     }
 
-    /// Indirect font-size property hits in a single `SourceFile`.
+    /// Indirect font-size property hits in a single `SourceFile`, including
+    /// multiline assignments such as `static let titleFontSize: CGFloat =\n 15`.
     static func indirectFontSizeHits(
         in file: SourceFile,
         where predicate: ([Int]) -> Bool
     ) -> [Hit] {
+        let sanitized = file.lines.map(stripLineComment(from:)).joined(separator: "\n")
+        var valuesByLine: [Int: [Int]] = [:]
+        var lineOrder: [Int] = []
+        for match in propertyAssignmentSlices(in: sanitized, matching: isFontSizeIdentifier) {
+            let ints = integerLiterals(in: match.slice)
+            guard !ints.isEmpty else { continue }
+            if valuesByLine[match.lineNumber] == nil {
+                lineOrder.append(match.lineNumber)
+            }
+            valuesByLine[match.lineNumber, default: []].append(contentsOf: ints)
+        }
         var hits: [Hit] = []
-        for (index, line) in file.lines.enumerated() {
-            let code = stripLineComment(from: line)
-            guard !code.isEmpty else { continue }
-            let values = indirectFontSizeLiterals(in: code)
-            if !values.isEmpty, predicate(values) {
-                hits.append(Hit(anchor: file.anchor(index + 1), line: line))
+        for lineNumber in lineOrder {
+            if let values = valuesByLine[lineNumber], predicate(values) {
+                hits.append(Hit(anchor: file.anchor(lineNumber), line: file.lines[lineNumber - 1]))
             }
         }
         return hits
@@ -175,40 +184,8 @@ enum SourceScanner {
     static func indirectFontSizeLiterals(in line: String) -> [Int] {
         let code = stripLineComment(from: line)
         var values: [Int] = []
-        var index = code.startIndex
-
-        while index < code.endIndex {
-            let character = code[index]
-            if character == "\"" {
-                index = skipStringLiteral(in: code, from: index)
-                continue
-            }
-            guard character.isLetter || character == "_" else {
-                index = code.index(after: index)
-                continue
-            }
-            let identStart = index
-            while index < code.endIndex,
-                code[index].isLetter || code[index].isNumber || code[index] == "_"
-            {
-                index = code.index(after: index)
-            }
-            let identifier = String(code[identStart..<index])
-            guard isFontSizeIdentifier(identifier) else { continue }
-
-            var afterIdent = index
-            while afterIdent < code.endIndex, code[afterIdent].isWhitespace {
-                afterIdent = code.index(after: afterIdent)
-            }
-            guard afterIdent < code.endIndex,
-                code[afterIdent] == ":" || code[afterIdent] == "="
-            else { continue }
-
-            let valueStart = code.index(after: afterIdent)
-            let valueEnd = expressionEnd(in: code, from: valueStart)
-            let slice = String(code[valueStart..<valueEnd])
-            values.append(contentsOf: integerLiterals(in: slice))
-            index = valueEnd
+        for match in propertyAssignmentSlices(in: code, matching: isFontSizeIdentifier) {
+            values.append(contentsOf: integerLiterals(in: match.slice))
         }
         return values
     }
@@ -227,18 +204,23 @@ enum SourceScanner {
         return hits
     }
 
-    /// Raw non-zero spacing/padding literal hits in a single `SourceFile`.
+    /// Raw non-zero spacing/padding literal hits in a single `SourceFile`,
+    /// including multiline `spacing:` / `rowGap` / `contentInset` assignments.
     static func rawSpacingLiteralHits(in file: SourceFile) -> [Hit] {
         let paddingHits = callSpans(in: file, matching: ["padding("]) { span in
             numberLiterals(in: span).contains { $0 != 0 }
         }
+        let sanitized = file.lines.map(stripLineComment(from:)).joined(separator: "\n")
+        var seenLines: Set<Int> = []
         var propertyHits: [Hit] = []
-        for (index, line) in file.lines.enumerated() {
-            let code = stripLineComment(from: line)
-            guard !code.isEmpty else { continue }
-            if indirectSpacingLiterals(in: code).contains(where: { $0 != 0 }) {
-                propertyHits.append(Hit(anchor: file.anchor(index + 1), line: line))
-            }
+        for match in propertyAssignmentSlices(
+            in: sanitized, matching: { spacingPropertyNames.contains($0.lowercased()) })
+        {
+            guard numberLiterals(in: match.slice).contains(where: { $0 != 0 }),
+                seenLines.insert(match.lineNumber).inserted
+            else { continue }
+            propertyHits.append(
+                Hit(anchor: file.anchor(match.lineNumber), line: file.lines[match.lineNumber - 1]))
         }
         return paddingHits + propertyHits
     }
@@ -248,6 +230,19 @@ enum SourceScanner {
     static func indirectSpacingLiterals(in line: String) -> [Double] {
         let code = stripLineComment(from: line)
         var values: [Double] = []
+        for match in propertyAssignmentSlices(
+            in: code, matching: { spacingPropertyNames.contains($0.lowercased()) })
+        {
+            values.append(contentsOf: numberLiterals(in: match.slice))
+        }
+        return values
+    }
+
+    private static func propertyAssignmentSlices(
+        in code: String,
+        matching identifierMatches: (String) -> Bool
+    ) -> [(lineNumber: Int, slice: String)] {
+        var matches: [(lineNumber: Int, slice: String)] = []
         var index = code.startIndex
 
         while index < code.endIndex {
@@ -267,10 +262,12 @@ enum SourceScanner {
                 index = code.index(after: index)
             }
             let identifier = String(code[identStart..<index])
-            guard spacingPropertyNames.contains(identifier.lowercased()) else { continue }
+            guard identifierMatches(identifier) else { continue }
 
             var afterIdent = index
-            while afterIdent < code.endIndex, code[afterIdent].isWhitespace {
+            while afterIdent < code.endIndex,
+                code[afterIdent] == " " || code[afterIdent] == "\t"
+            {
                 afterIdent = code.index(after: afterIdent)
             }
             guard afterIdent < code.endIndex,
@@ -279,18 +276,25 @@ enum SourceScanner {
 
             let valueStart = code.index(after: afterIdent)
             let valueEnd = expressionEnd(in: code, from: valueStart)
-            let slice = String(code[valueStart..<valueEnd])
-            values.append(contentsOf: numberLiterals(in: slice))
+            let lineNumber =
+                code[code.startIndex..<identStart].filter { $0 == "\n" }.count + 1
+            matches.append((lineNumber, String(code[valueStart..<valueEnd])))
             index = valueEnd
         }
-        return values
+        return matches
     }
 
     /// True when a `font(...)` call span names a raw SwiftUI semantic text style
-    /// (`.caption`, `.caption2`, `.body`, `.headline`, etc.) rather than a `HarfFont`
-    /// token or `.system(size: ...)`.
+    /// (`.caption`, `Font.caption`, `SwiftUI.Font.headline`, etc.) rather than a
+    /// `HarfFont` token or `.system(size: ...)`.
     static func isSemanticFontCall(_ span: String) -> Bool {
-        guard let argument = callArgument(of: span, prefix: "font(") else { return false }
+        guard var argument = callArgument(of: span, prefix: "font(") else { return false }
+        if argument.hasPrefix("SwiftUI.") {
+            argument = String(argument.dropFirst("SwiftUI.".count))
+        }
+        if argument.hasPrefix("Font.") {
+            argument = String(argument.dropFirst("Font".count))
+        }
         for style in semanticFontStyles {
             guard argument.hasPrefix(style) else { continue }
             let nextIndex = argument.index(argument.startIndex, offsetBy: style.count)
@@ -301,13 +305,14 @@ enum SourceScanner {
         return false
     }
 
-    /// True when a `foregroundStyle(...)` call span passes SwiftUI's system `.secondary`
+    /// True when a `foregroundStyle(...)` call span passes SwiftUI's system
+    /// `.secondary` / `Color.secondary` / `HierarchicalShapeStyle.secondary`
     /// style rather than a `Color.ink*` token.
     static func usesSecondaryForegroundStyle(_ span: String) -> Bool {
         guard let argument = callArgument(of: span, prefix: "foregroundStyle(") else {
             return false
         }
-        return topLevelArguments(in: argument).contains { $0 == ".secondary" }
+        return topLevelArguments(in: argument).contains { secondaryStyleTokens.contains($0) }
     }
 
     private static func topLevelArguments(in text: String) -> [String] {
@@ -334,6 +339,14 @@ enum SourceScanner {
     private static let semanticFontStyles: [String] = [
         ".largeTitle", ".title", ".title2", ".title3", ".headline", ".subheadline",
         ".body", ".callout", ".footnote", ".caption", ".caption2",
+    ]
+
+    private static let secondaryStyleTokens: Set<String> = [
+        ".secondary",
+        "Color.secondary",
+        "SwiftUI.Color.secondary",
+        "HierarchicalShapeStyle.secondary",
+        "SwiftUI.HierarchicalShapeStyle.secondary",
     ]
 
     private static let spacingPropertyNames: Set<String> = [
@@ -468,10 +481,12 @@ enum SourceScanner {
     private static func expressionEnd(in text: String, from start: String.Index) -> String.Index {
         var index = start
         var parenDepth = 0
+        var lastNonWhitespace: Character?
         while index < text.endIndex {
             let character = text[index]
             if character == "\"" {
                 index = skipStringLiteral(in: text, from: index)
+                lastNonWhitespace = "\""
                 continue
             }
             if character == "(" { parenDepth += 1 }
@@ -480,6 +495,20 @@ enum SourceScanner {
                 parenDepth -= 1
             }
             if parenDepth == 0, character == "," || character == "}" || character == ";" { break }
+            if parenDepth == 0, character == "\n" {
+                let continues =
+                    lastNonWhitespace == nil
+                    || lastNonWhitespace == "="
+                    || lastNonWhitespace == ":"
+                    || lastNonWhitespace == "?"
+                    || lastNonWhitespace == "+"
+                    || lastNonWhitespace == "-"
+                    || lastNonWhitespace == "*"
+                    || lastNonWhitespace == "/"
+                if !continues { break }
+            } else if !character.isWhitespace {
+                lastNonWhitespace = character
+            }
             index = text.index(after: index)
         }
         return index
