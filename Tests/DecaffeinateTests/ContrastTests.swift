@@ -247,6 +247,36 @@ final class ContrastTests: XCTestCase {
         }
     }
 
+    // MARK: - Review Follow-ups (PRs #52, #55)
+
+    func testPrimaryButtonHoverLabelMeetsWCAGAAInLightAndDark() throws {
+        for mode in AppearanceMode.allCases {
+            try assertContrast(
+                foreground: .paper,
+                background: .primaryHover,
+                in: mode,
+                minimum: Self.wcagAANormalText,
+                label: "paper on primaryHover (primary button hover)"
+            )
+        }
+    }
+
+    @MainActor
+    func testAboutShortcutsDetailMeetsWCAGAAInLightAndDark() throws {
+        for mode in AppearanceMode.allCases {
+            // The About page sits on the window ground or a raised card.
+            for (name, surface) in [("paper", Color.paper), ("card", Theme.nightcap.card)] {
+                try assertContrast(
+                    foreground: SettingsView.aboutDetailInk,
+                    background: surface,
+                    in: mode,
+                    minimum: Self.wcagAANormalText,
+                    label: "About Shortcuts detail on \(name)"
+                )
+            }
+        }
+    }
+
     // MARK: - SleepWarningHUD Brand-Green Budget (Phase 6a Fix)
 
     func testSleepWarningHUDUsesAtMostOneBrandGreenMark() throws {

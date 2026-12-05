@@ -52,6 +52,8 @@ struct SettingsView: View {
 
     static let sidebarSelectedForeground: Color = .accentText
     static let sidebarSelectionFillOpacity: Double = 0.18
+    /// Ink for the small Shortcuts & Siri detail line on the About page.
+    static let aboutDetailInk: Color = .ink4
 
     private func sidebarRow(_ item: SettingsPane) -> some View {
         let selected = pane == item
@@ -974,7 +976,7 @@ private struct AboutView: View {
                         "Sleep Now, keep-awake, and \u{201C}what\u{2019}s keeping it awake\u{201D} are available as Shortcuts actions and Siri phrases."
                     )
                 )
-                .font(HarfFont.micro).foregroundStyle(Color.ink4)
+                .font(HarfFont.micro).foregroundStyle(SettingsView.aboutDetailInk)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, Space.s5)
