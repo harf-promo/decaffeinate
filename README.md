@@ -22,7 +22,7 @@
 
 ---
 
-> **Release status:** the latest tagged, notarized build is **v1.26.2** — crescent-Z mark on Dock, menu bar, and README. `main` is ahead of it with untagged work (localized menu + Settings, honesty fixes, popover clipping fix) — see [`CHANGELOG.md`](CHANGELOG.md) → *Unreleased*.
+> **Release status:** the latest tagged, notarized build is **v1.26.2** — crescent-Z mark on Dock, menu bar, and README. `main` is prepared for **v1.27.0** (localized menu + Settings, safety-rail & hook-installer fixes, Harf motion/type/spacing/contrast conformance, off-tick provenance resolution) — see [`CHANGELOG.md`](CHANGELOG.md) → *Unreleased*.
 
 ---
 

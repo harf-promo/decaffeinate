@@ -51,6 +51,7 @@ Settings → Secrets and variables → Actions:
 | `NOTARY_KEY_P8` | base64 of your App Store Connect API key (`.p8`) |
 | `NOTARY_KEY_ID` | the API key id |
 | `NOTARY_ISSUER_ID` | the API key issuer id |
+| `SPARKLE_PRIVATE_KEY` | Sparkle EdDSA private key for signing `appcast.xml` (required by `release.yml` preflight) |
 | `TAP_REPO_TOKEN` | *(optional)* a fine-grained PAT with `Contents: write` on `harf-promo/homebrew-tap` only — enables the automatic tap-mirror step below. Everything else in the release still works without it. |
 
 ```sh
