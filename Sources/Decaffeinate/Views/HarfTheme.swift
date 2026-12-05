@@ -57,6 +57,8 @@ extension Color {
     static let ink4 = Color(light: 0x939598, dark: 0x6E7073)
     static let inkDisabled = Color(light: 0x4A4B4E, dark: 0x939598)
     static let grey800 = Color(hex: 0x2A2B2D)
+    /// Primary button hover fill, under a `paper` label.
+    static let primaryHover = Color(light: 0x2A2B2D, dark: 0xBBBBBE)
 
     // ── Surfaces — theme-aware ──
     static let paper = Color(light: 0xFFFFFF, dark: 0x0F1011)
@@ -292,7 +294,7 @@ private struct HarfButtonBody: View {
     private var bg: Color {
         guard enabled else { return .paper3 }
         switch variant {
-        case .primary: return pressed ? .greenPress : (hovering ? .grey800 : .ink1)
+        case .primary: return pressed ? .greenPress : (hovering ? .primaryHover : .ink1)
         case .accent: return pressed ? .greenPress : (hovering ? .greenHover : .harfGreen)
         case .ghost: return pressed ? .greenPress : (hovering ? .ink1 : .clear)
         case .destructive: return pressed ? .criticalDeep : (hovering ? .critical : .paper)
