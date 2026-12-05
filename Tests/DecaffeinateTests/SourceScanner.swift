@@ -46,7 +46,7 @@ enum SourceScanner {
         var found: [SourceFile] = []
         for case let entry as String in walker where entry.hasSuffix(".swift") {
             let url = root.appendingPathComponent(entry)
-            let text = try String(contentsOf: url, encoding: .utf8)
+            let text = normalizeLineEndings(try String(contentsOf: url, encoding: .utf8))
             let relative = subpath.isEmpty ? entry : "\(subpath)/\(entry)"
             let lines = text.components(separatedBy: "\n")
             found.append(SourceFile(relativePath: relative, lines: lines))
@@ -159,7 +159,8 @@ enum SourceScanner {
         in file: SourceFile,
         where predicate: ([Int]) -> Bool
     ) -> [Hit] {
-        let sanitized = stripComments(from: file)
+        let normalized = normalizedLines(of: file)
+        let sanitized = stripComments(from: normalized.joined(separator: "\n"))
         var valuesByLine: [Int: [Int]] = [:]
         var lineOrder: [Int] = []
         for match in propertyAssignmentSlices(in: sanitized, matching: isFontSizeIdentifier) {
@@ -173,7 +174,7 @@ enum SourceScanner {
         var hits: [Hit] = []
         for lineNumber in lineOrder {
             if let values = valuesByLine[lineNumber], predicate(values) {
-                hits.append(Hit(anchor: file.anchor(lineNumber), line: file.lines[lineNumber - 1]))
+                hits.append(Hit(anchor: file.anchor(lineNumber), line: normalized[lineNumber - 1]))
             }
         }
         return hits
@@ -210,7 +211,8 @@ enum SourceScanner {
         let paddingHits = callSpans(in: file, matching: ["padding("]) { span in
             numberLiterals(in: span).contains { $0 != 0 }
         }
-        let sanitized = stripComments(from: file)
+        let normalized = normalizedLines(of: file)
+        let sanitized = stripComments(from: normalized.joined(separator: "\n"))
         var seenLines: Set<Int> = []
         var propertyHits: [Hit] = []
         for match in propertyAssignmentSlices(
@@ -220,7 +222,7 @@ enum SourceScanner {
                 seenLines.insert(match.lineNumber).inserted
             else { continue }
             propertyHits.append(
-                Hit(anchor: file.anchor(match.lineNumber), line: file.lines[match.lineNumber - 1]))
+                Hit(anchor: file.anchor(match.lineNumber), line: normalized[match.lineNumber - 1]))
         }
         return paddingHits + propertyHits
     }
@@ -373,17 +375,57 @@ enum SourceScanner {
         return trimmed.hasPrefix("//") || trimmed.hasPrefix("///") || trimmed.hasPrefix("*")
     }
 
+    private static func normalizeLineEndings(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+    }
+
+    private static func normalizedLines(of file: SourceFile) -> [String] {
+        normalizeLineEndings(file.lines.joined(separator: "\n")).components(separatedBy: "\n")
+    }
+
+    private struct StringContext {
+        let hashCount: Int
+        let isMultiline: Bool
+        var interpolationParenDepth: Int
+    }
+
+    private static func matchHashes(
+        in text: String, from start: String.Index, count: Int
+    ) -> String.Index? {
+        var cursor = start
+        for _ in 0..<count {
+            guard cursor < text.endIndex, text[cursor] == "#" else { return nil }
+            cursor = text.index(after: cursor)
+        }
+        return cursor
+    }
+
+    private static func matchTripleQuote(in text: String, from start: String.Index) -> String.Index?
+    {
+        var cursor = start
+        for _ in 0..<3 {
+            guard cursor < text.endIndex, text[cursor] == "\"" else { return nil }
+            cursor = text.index(after: cursor)
+        }
+        return cursor
+    }
+
     /// Strips `//` line comments and nested `/* ... */` block comments across a
-    /// whole `SourceFile`, preserving newline characters so 1-based line anchors
-    /// remain exact and keeping string literals intact.
-    private static func stripComments(from file: SourceFile) -> String {
-        let text = file.lines.joined(separator: "\n")
+    /// normalized Swift source string, preserving newline characters so 1-based
+    /// line anchors remain exact, preserving a separating space for each block
+    /// comment so adjacent tokens never merge, and tracking nested string
+    /// interpolations so comment markers inside embedded strings never hide
+    /// following code.
+    private static func stripComments(from rawText: String) -> String {
+        let text = normalizeLineEndings(rawText)
         var output = ""
         output.reserveCapacity(text.count)
         var index = text.startIndex
         var blockDepth = 0
         var inLineComment = false
-        var inString = false
+        var stringStack: [StringContext] = []
 
         while index < text.endIndex {
             let character = text[index]
@@ -411,6 +453,9 @@ enum SourceScanner {
                 }
                 if character == "*", next < text.endIndex, text[next] == "/" {
                     blockDepth -= 1
+                    if blockDepth == 0 {
+                        output.append(" ")
+                    }
                     index = text.index(after: next)
                     continue
                 }
@@ -418,23 +463,100 @@ enum SourceScanner {
                 continue
             }
 
-            if inString {
-                output.append(character)
-                if character == "\\", next < text.endIndex {
-                    output.append(text[next])
-                    index = text.index(after: next)
+            if let top = stringStack.last, top.interpolationParenDepth == 0 {
+                if character == "\\",
+                    let afterHashes = matchHashes(in: text, from: next, count: top.hashCount),
+                    afterHashes < text.endIndex
+                {
+                    if text[afterHashes] == "(" {
+                        let afterOpen = text.index(after: afterHashes)
+                        output.append(contentsOf: text[index..<afterOpen])
+                        stringStack[stringStack.count - 1].interpolationParenDepth = 1
+                        index = afterOpen
+                        continue
+                    }
+                    let afterEscaped = text.index(after: afterHashes)
+                    output.append(contentsOf: text[index..<afterEscaped])
+                    index = afterEscaped
                     continue
                 }
-                if character == "\"" { inString = false }
+
+                if top.isMultiline,
+                    let afterQuotes = matchTripleQuote(in: text, from: index),
+                    let afterClosing = matchHashes(
+                        in: text, from: afterQuotes, count: top.hashCount)
+                {
+                    output.append(contentsOf: text[index..<afterClosing])
+                    stringStack.removeLast()
+                    index = afterClosing
+                    continue
+                }
+
+                if !top.isMultiline {
+                    if character == "\"",
+                        let afterClosing = matchHashes(in: text, from: next, count: top.hashCount)
+                    {
+                        output.append(contentsOf: text[index..<afterClosing])
+                        stringStack.removeLast()
+                        index = afterClosing
+                        continue
+                    }
+                    if character == "\n" {
+                        output.append(character)
+                        stringStack.removeLast()
+                        index = next
+                        continue
+                    }
+                }
+
+                output.append(character)
                 index = next
                 continue
             }
 
-            if character == "\"" {
-                inString = true
-                output.append(character)
-                index = next
-                continue
+            // Code mode (top-level or inside a string interpolation).
+            if !stringStack.isEmpty {
+                if character == "(" {
+                    stringStack[stringStack.count - 1].interpolationParenDepth += 1
+                    output.append(character)
+                    index = next
+                    continue
+                }
+                if character == ")" {
+                    stringStack[stringStack.count - 1].interpolationParenDepth -= 1
+                    output.append(character)
+                    index = next
+                    continue
+                }
+            }
+
+            // Check for string literal start (plain, multiline, or `#`-delimited).
+            if character == "#" || character == "\"" {
+                var hashScan = index
+                var hashCount = 0
+                while hashScan < text.endIndex, text[hashScan] == "#" {
+                    hashCount += 1
+                    hashScan = text.index(after: hashScan)
+                }
+                if hashScan < text.endIndex, text[hashScan] == "\"" {
+                    if let afterTriple = matchTripleQuote(in: text, from: hashScan) {
+                        output.append(contentsOf: text[index..<afterTriple])
+                        stringStack.append(
+                            StringContext(
+                                hashCount: hashCount, isMultiline: true,
+                                interpolationParenDepth: 0))
+                        index = afterTriple
+                        continue
+                    }
+                    let afterQuote = text.index(after: hashScan)
+                    output.append(contentsOf: text[index..<afterQuote])
+                    stringStack.append(
+                        StringContext(
+                            hashCount: hashCount, isMultiline: false,
+                            interpolationParenDepth: 0))
+                    index = afterQuote
+                    continue
+                }
             }
 
             if character == "/", next < text.endIndex {
@@ -551,16 +673,100 @@ enum SourceScanner {
 
     private static func skipStringLiteral(in text: String, from quote: String.Index) -> String.Index
     {
-        var index = text.index(after: quote)
-        while index < text.endIndex {
+        var index: String.Index
+        var stringStack: [StringContext]
+        if let afterTriple = matchTripleQuote(in: text, from: quote) {
+            index = afterTriple
+            stringStack = [
+                StringContext(hashCount: 0, isMultiline: true, interpolationParenDepth: 0)
+            ]
+        } else {
+            index = text.index(after: quote)
+            stringStack = [
+                StringContext(hashCount: 0, isMultiline: false, interpolationParenDepth: 0)
+            ]
+        }
+
+        while index < text.endIndex, let top = stringStack.last {
             let character = text[index]
-            if character == "\\" {
-                let next = text.index(after: index)
-                index = next < text.endIndex ? text.index(after: next) : text.endIndex
+            let next = text.index(after: index)
+
+            if top.interpolationParenDepth == 0 {
+                if character == "\\",
+                    let afterHashes = matchHashes(in: text, from: next, count: top.hashCount),
+                    afterHashes < text.endIndex
+                {
+                    if text[afterHashes] == "(" {
+                        stringStack[stringStack.count - 1].interpolationParenDepth = 1
+                        index = text.index(after: afterHashes)
+                        continue
+                    }
+                    index = text.index(after: afterHashes)
+                    continue
+                }
+                if top.isMultiline,
+                    let afterQuotes = matchTripleQuote(in: text, from: index),
+                    let afterClosing = matchHashes(
+                        in: text, from: afterQuotes, count: top.hashCount)
+                {
+                    stringStack.removeLast()
+                    index = afterClosing
+                    continue
+                }
+                if !top.isMultiline {
+                    if character == "\"",
+                        let afterClosing = matchHashes(in: text, from: next, count: top.hashCount)
+                    {
+                        stringStack.removeLast()
+                        index = afterClosing
+                        continue
+                    }
+                    if character == "\n" {
+                        stringStack.removeLast()
+                        index = next
+                        continue
+                    }
+                }
+                index = next
                 continue
             }
-            index = text.index(after: index)
-            if character == "\"" { break }
+
+            // Inside an interpolation expression.
+            if character == "(" {
+                stringStack[stringStack.count - 1].interpolationParenDepth += 1
+                index = next
+                continue
+            }
+            if character == ")" {
+                stringStack[stringStack.count - 1].interpolationParenDepth -= 1
+                index = next
+                continue
+            }
+            if character == "#" || character == "\"" {
+                var hashScan = index
+                var hashCount = 0
+                while hashScan < text.endIndex, text[hashScan] == "#" {
+                    hashCount += 1
+                    hashScan = text.index(after: hashScan)
+                }
+                if hashScan < text.endIndex, text[hashScan] == "\"" {
+                    if let afterTriple = matchTripleQuote(in: text, from: hashScan) {
+                        stringStack.append(
+                            StringContext(
+                                hashCount: hashCount, isMultiline: true,
+                                interpolationParenDepth: 0))
+                        index = afterTriple
+                        continue
+                    }
+                    stringStack.append(
+                        StringContext(
+                            hashCount: hashCount, isMultiline: false,
+                            interpolationParenDepth: 0))
+                    index = text.index(after: hashScan)
+                    continue
+                }
+            }
+            index = next
         }
         return index
     }

@@ -429,7 +429,7 @@ final class ProcessProvenanceTests: XCTestCase {
 
         // Releasing the stale first walk must not overwrite NewApp.
         gate.releaseBlockedCall()
-        try await Task.sleep(for: .milliseconds(50))
+        await resolver.waitForRetiredRefreshes()
         XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originApp?.name, "Safari")
         XCTAssertEqual(resolver.inFlightCount, 0)
     }
@@ -466,14 +466,68 @@ final class ProcessProvenanceTests: XCTestCase {
         XCTAssertEqual(resolver.cachedProvenance(for: 30)?.originApp?.name, "Safari")
         XCTAssertEqual(resolver.inFlightCount, 0)
     }
+
+    func testGatedIntrospectorWaitUntilEnteredTimesOutPromptlyWithoutFactsCall() async {
+        let gate = GatedIntrospector()
+        gate.armBlockOnNextFactsCall()
+
+        let clock = ContinuousClock()
+        let start = clock.now
+        do {
+            try await gate.waitUntilEntered(timeout: .milliseconds(50))
+            XCTFail("Expected waitUntilEntered to throw TimeoutError when facts(for:) never runs")
+        } catch is GatedIntrospector.TimeoutError {
+            let elapsed = start.duration(to: clock.now)
+            XCTAssertLessThan(
+                elapsed, .milliseconds(500),
+                "waitUntilEntered must cancel and return promptly instead of hanging on continuation"
+            )
+        } catch {
+            XCTFail("Expected TimeoutError, got \(error)")
+        }
+    }
+
+    func testGatedIntrospectorWaitUntilEnteredTimesOutPromptlyWhenFactsIsDelayed() async {
+        let gate = GatedIntrospector()
+        gate.add(30, ppid: 1, name: "caffeinate", startTime: 100)
+        gate.armBlockOnNextFactsCall()
+
+        let delayedFacts = Task.detached {
+            try? await Task.sleep(for: .milliseconds(400))
+            _ = gate.facts(for: 30)
+        }
+
+        let clock = ContinuousClock()
+        let start = clock.now
+        do {
+            try await gate.waitUntilEntered(timeout: .milliseconds(50))
+            XCTFail("Expected waitUntilEntered to throw TimeoutError before delayed facts(for:)")
+        } catch is GatedIntrospector.TimeoutError {
+            let elapsed = start.duration(to: clock.now)
+            XCTAssertLessThan(
+                elapsed, .milliseconds(300),
+                "waitUntilEntered must not wait for a delayed facts(for:) call after timing out")
+        } catch {
+            XCTFail("Expected TimeoutError, got \(error)")
+        }
+
+        // Release and drain the delayed call so its release-gate wait does not time out.
+        gate.releaseBlockedCall()
+        await delayedFacts.value
+    }
 }
 
 private final class GatedIntrospector: ProcessIntrospecting, @unchecked Sendable {
+    struct TimeoutError: Error, CustomStringConvertible {
+        let message: String
+        var description: String { message }
+    }
+
     private let lock = NSLock()
     private let releaseGate = DispatchSemaphore(value: 0)
     private var armed = false
     private var entered = false
-    private var entryWaiters: [CheckedContinuation<Void, Never>] = []
+    private var entryWaiters: [UUID: CheckedContinuation<Void, Error>] = [:]
     private let inner = FakeProcessIntrospector()
 
     func add(
@@ -500,34 +554,49 @@ private final class GatedIntrospector: ProcessIntrospecting, @unchecked Sendable
         lock.unlock()
     }
 
+    private func waitForEntry() async throws {
+        let waiterID = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation {
+                (continuation: CheckedContinuation<Void, Error>) in
+                self.lock.lock()
+                if self.entered {
+                    self.lock.unlock()
+                    continuation.resume()
+                    return
+                }
+                if Task.isCancelled {
+                    self.lock.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                self.entryWaiters[waiterID] = continuation
+                self.lock.unlock()
+            }
+        } onCancel: {
+            let continuation: CheckedContinuation<Void, Error>? = self.lock.withLock {
+                self.entryWaiters.removeValue(forKey: waiterID)
+            }
+            continuation?.resume(throwing: CancellationError())
+        }
+    }
+
     func waitUntilEntered(timeout: Duration = .seconds(2)) async throws {
         let alreadyEntered: Bool = lock.withLock { entered }
         if alreadyEntered { return }
 
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
-                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                    self.lock.lock()
-                    if self.entered {
-                        self.lock.unlock()
-                        continuation.resume()
-                    } else {
-                        self.entryWaiters.append(continuation)
-                        self.lock.unlock()
-                    }
-                }
+                try await self.waitForEntry()
             }
             group.addTask {
                 try await Task.sleep(for: timeout)
-                throw CancellationError()
+                throw TimeoutError(
+                    message: "Timed out waiting for detached provenance walk to enter facts(for:)"
+                )
             }
             defer { group.cancelAll() }
-            do {
-                _ = try await group.next()
-            } catch {
-                XCTFail("Timed out waiting for detached provenance walk to enter facts(for:)")
-                throw error
-            }
+            _ = try await group.next()
         }
     }
 
@@ -542,11 +611,14 @@ private final class GatedIntrospector: ProcessIntrospecting, @unchecked Sendable
         if shouldBlock {
             armed = false
             entered = true
-            let waiters = entryWaiters
+            let waiters = Array(entryWaiters.values)
             entryWaiters.removeAll()
             lock.unlock()
             for waiter in waiters { waiter.resume() }
-            _ = releaseGate.wait(timeout: .now() + 5)
+            let waitResult = releaseGate.wait(timeout: .now() + 5)
+            if waitResult == .timedOut {
+                XCTFail("Timed out waiting for releaseBlockedCall() in GatedIntrospector")
+            }
             return result
         }
         lock.unlock()

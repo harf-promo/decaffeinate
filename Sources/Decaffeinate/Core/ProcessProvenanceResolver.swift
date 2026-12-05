@@ -63,6 +63,8 @@ final class ProcessProvenanceResolver {
     private var inFlight: [pid_t: UUID] = [:]
     /// Active background refresh tasks, cancelled on `cancelPendingRefreshes()`.
     private var refreshTasks: [UUID: Task<Void, Never>] = [:]
+    /// Cancelled background refresh tasks whose detached walks have not yet retired.
+    private var retiringTasks: [UUID: Task<Void, Never>] = [:]
     /// Entries are only evicted on re-lookup of the same pid — but a vanished
     /// holder (e.g. each `caffeinate -t` respawn of a long agent session) is
     /// never looked up again, so orphans would accumulate for the app's whole
@@ -126,7 +128,10 @@ final class ProcessProvenanceResolver {
         for item in due { inFlight[item.pid] = token }
         let task = Task { [weak self] in
             guard let self else { return }
-            defer { self.refreshTasks.removeValue(forKey: token) }
+            defer {
+                self.refreshTasks.removeValue(forKey: token)
+                self.retiringTasks.removeValue(forKey: token)
+            }
             let changed = await self.runRefresh(due: due, token: token)
             if (pruned || changed), !Task.isCancelled {
                 onUpdate()
@@ -151,7 +156,10 @@ final class ProcessProvenanceResolver {
     }
 
     func cancelPendingRefreshes() {
-        for task in refreshTasks.values { task.cancel() }
+        for (token, task) in refreshTasks {
+            task.cancel()
+            retiringTasks[token] = task
+        }
         refreshTasks.removeAll()
         inFlight.removeAll()
     }
@@ -160,6 +168,17 @@ final class ProcessProvenanceResolver {
     func waitForPendingRefreshes() async {
         while !refreshTasks.isEmpty {
             let tasks = Array(refreshTasks.values)
+            for task in tasks {
+                await task.value
+            }
+        }
+    }
+
+    /// Test hook: deterministically await all cancelled off-tick refreshes until
+    /// their detached walks and main-actor cleanup have fully retired.
+    func waitForRetiredRefreshes() async {
+        while !retiringTasks.isEmpty {
+            let tasks = Array(retiringTasks.values)
             for task in tasks {
                 await task.value
             }

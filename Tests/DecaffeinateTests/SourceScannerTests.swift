@@ -349,4 +349,69 @@ final class SourceScannerTests: XCTestCase {
             ]
         )
     }
+
+    func testCommentStripperPreservesSpaceBetweenBlockCommentSeparatedTokens() {
+        let file = SourceScanner.SourceFile(
+            relativePath: "Views/BlockCommentTokenBoundary.swift",
+            lines: [
+                "struct BlockCommentTokenBoundary {",
+                "    let/* note */spacing = 6",
+                "    let/* outer /* inner */ */titleFontSize = 15",
+                "}",
+            ]
+        )
+
+        let spacingHits = SourceScanner.rawSpacingLiteralHits(in: file)
+        XCTAssertEqual(spacingHits.map(\.anchor), ["Views/BlockCommentTokenBoundary.swift:2"])
+
+        let fontHits = SourceScanner.indirectFontSizeHits(in: file) { sizes in
+            sizes.contains { !Self.typeLadder.contains($0) }
+        }
+        XCTAssertEqual(fontHits.map(\.anchor), ["Views/BlockCommentTokenBoundary.swift:3"])
+    }
+
+    func testCommentStripperHandlesCRLFLineEndings() {
+        let crlfSource = "// header\r\nlet rowGap = 14\r\nlet titleFontSize = 15"
+        let fileFromSplit = SourceScanner.SourceFile(
+            relativePath: "Views/CRLFSample.swift",
+            lines: crlfSource.components(separatedBy: "\n")
+        )
+        let fileRaw = SourceScanner.SourceFile(
+            relativePath: "Views/CRLFSample.swift",
+            lines: [crlfSource]
+        )
+
+        for file in [fileFromSplit, fileRaw] {
+            let spacingHits = SourceScanner.rawSpacingLiteralHits(in: file)
+            XCTAssertEqual(spacingHits.map(\.anchor), ["Views/CRLFSample.swift:2"])
+
+            let fontHits = SourceScanner.indirectFontSizeHits(in: file) { sizes in
+                sizes.contains { !Self.typeLadder.contains($0) }
+            }
+            XCTAssertEqual(fontHits.map(\.anchor), ["Views/CRLFSample.swift:3"])
+        }
+    }
+
+    func testCommentStripperHandlesCommentMarkersInsideNestedStringInterpolation() {
+        let file = SourceScanner.SourceFile(
+            relativePath: "Views/NestedInterpolationSample.swift",
+            lines: [
+                "struct NestedInterpolationSample {",
+                "    let a = \"prefix \\(label(\"x /* y\")) suffix\"",
+                "    let b = \"outer \\(\"mid \\(label(\"inner // z /* w\"))\") tail\"",
+                "    let c = \"with real comment \\(/* spacing = 9 */ ok)\"",
+                "    let rowGap = 14",
+                "    let titleFontSize = 15",
+                "}",
+            ]
+        )
+
+        let spacingHits = SourceScanner.rawSpacingLiteralHits(in: file)
+        XCTAssertEqual(spacingHits.map(\.anchor), ["Views/NestedInterpolationSample.swift:5"])
+
+        let fontHits = SourceScanner.indirectFontSizeHits(in: file) { sizes in
+            sizes.contains { !Self.typeLadder.contains($0) }
+        }
+        XCTAssertEqual(fontHits.map(\.anchor), ["Views/NestedInterpolationSample.swift:6"])
+    }
 }
