@@ -6,9 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-On `main` since v1.26.2, not yet tagged — PRs #14–#20 and #22.
+Prepared for **v1.27.0** — on `main` since v1.26.2, awaiting tag `v1.27.0` (PRs #14–#55).
 
 ### Changed
+- **Harf design-system conformance (Phases 2–4, 6a, 7)** (#49–#53, #55).
+  Restored `docs/DESIGN.md`, added `HarfMotion` primitives gated by Reduce
+  Motion (#51), aligned views onto the Harf type ladder and semantic ink tokens
+  (#52), normalized spacing and padding onto `Space.*` tokens (#53), made
+  `Color.accentText` theme-aware for dark-mode Settings sidebar contrast, and
+  tightened `SleepWarningHUD` to a single brand-green mark (#55).
+- **Off-tick provenance & batched awake-time writes** (#30, #54).
+  `ProcessProvenanceResolver` now runs off `AppState.tick()` (#54), and
+  `AwakeTimeStore` batches disk writes instead of encoding every tick (#30).
 - **Localized the rest of the menu and Settings** (#19). Hold-detail labels,
   the `caffeinate` explainer, Allow-for durations, hold lifetimes, trigger
   reasons, safety-rail reasons, the stale-holder verdict, Rest & Restart
@@ -17,6 +26,8 @@ On `main` since v1.26.2, not yet tagged — PRs #14–#20 and #22.
   Safety-rail and stored forced-sleep reasons stay canonical English and are
   localized at display, so older history translates too. Settings badges the
   active trigger by rule ID instead of matching English text.
+- **Dependency updates** (#36, #37). Bumped Sparkle to `2.10.1` and
+  KeyboardShortcuts to `3.1.0`.
 
 ### Fixed
 - **`--sleep-if-idle` no longer sleeps the Mac through a keep-awake hold or
@@ -26,10 +37,21 @@ On `main` since v1.26.2, not yet tagged — PRs #14–#20 and #22.
   (`pmset sleepnow` overrides assertions, so the hook has to check). A hold
   dropped by the battery or thermal rail no longer counts.
 - **A Keep Awake setting left on after the app quits no longer blocks
-  `--sleep-if-idle`.** The setting survives in preferences when the app is
+  `--sleep-if-idle`** (#45). The setting survives in preferences when the app is
   closed or crashes, but nothing holds the Mac awake then. The hook (and MCP
   `sleep_if_idle`) now counts Keep Awake only while the running app holds its
   own assertion, instead of answering "Keep Awake is on" indefinitely.
+- **Safety rails now guard `--sleep-if-idle` and MCP `sleep_if_idle`** (#31),
+  and destructive `decaffeinate://` URL verbs are gated behind an opt-in while
+  preserving the call guard (#29).
+- **Internal battery reading** (#28). Power telemetry now reads the internal
+  battery rather than the first IOKit power source.
+- **Hook installer quoting & encoding safety** (#32, #40, #41). Shell-quotes
+  the hook binary path (#32) and refuses to overwrite settings files that are
+  not valid UTF-8 (#40) or contain a NUL byte such as BOM-less UTF-16 (#41).
+- **CI & release workflow hardening** (#24, #25, #42). Cleans up the decoded
+  signing certificate on failure (#42) and pins workflow actions by SHA with
+  least-privilege tokens (#24, #25).
 - **`--install-hook` / `--uninstall-hook` edit the file you have, not a copy.**
   A symlinked `settings.json` (dotfiles repo, managed install) is written
   through instead of being replaced by a regular file, the target's permission
@@ -76,11 +98,15 @@ On `main` since v1.26.2, not yet tagged — PRs #14–#20 and #22.
   `ViewThatFits`, so rows stay inside the 372 pt popover in English and German.
 
 ### Developer
-- CI gates that can go red (#14): `HarfAdherenceTests` (exact-count design
-  ledgers), `LocalizationTests` (key parity across `.lproj` tables and
-  code-to-table coverage), `Scripts/check-l10n.sh` (the same localization
-  checks without Xcode), and a `--screenshots` harness that now fails loudly
-  and is rendered and uploaded by CI.
+- CI gates that can go red (#14, #50, #55): `HarfAdherenceTests` (exact-count
+  design ledgers and hardened `SourceScanner`), `ContrastTests` (WCAG 2.1
+  relative-luminance checks), `LocalizationTests` (key parity across `.lproj`
+  tables and code-to-table coverage), `Scripts/check-l10n.sh` (the same
+  localization checks without Xcode), and a `--screenshots` harness that now
+  fails loudly and is rendered and uploaded by CI.
+- Release readiness: bumped `Resources/Info.plist` to `1.27.0`
+  (`CFBundleVersion` `1027000`) and added `Info.plist` version-parity checks to
+  `Scripts/test-release-scripts.sh`.
 - Sleep-simulation harness (#18): `SleepSimulator` drives a real `AppState`
   through scripted time with fake assertions, idle, power, `pmset` and
   sleep/wake events; `SleepSimulationTests` covers 12 end-to-end scenarios.

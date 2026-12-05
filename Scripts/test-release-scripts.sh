@@ -23,6 +23,7 @@ expect_build() {
 expect_build 1.10.1 1010001
 expect_build v2.3.7 2003007
 expect_build 1.26.2 1026002
+expect_build 1.27.0 1027000
 # Leading zeros are base 10, not octal (bash rejects 08 as octal).
 expect_build 1.08.09 1008009
 
@@ -69,6 +70,14 @@ cp "$here/../Casks/decaffeinate.rb" "$tmp/real.rb"
 if "$here/bump-cask.sh" "$tmp/ok.rb" 1.2.3 "not-a-sha" 2>/dev/null; then
     fail "bump-cask.sh accepted a malformed sha256"
 fi
+
+# Resources/Info.plist marketing version and CFBundleVersion must stay in sync
+# with Scripts/version.sh so local builds and tag releases agree.
+plist="$here/../Resources/Info.plist"
+plist_version="$(awk '/<key>CFBundleShortVersionString<\/key>/{getline; gsub(/.*<string>|<\/string>.*/, ""); print; exit}' "$plist")"
+plist_build="$(awk '/<key>CFBundleVersion<\/key>/{getline; gsub(/.*<string>|<\/string>.*/, ""); print; exit}' "$plist")"
+validate_release_version "$plist_version" || fail "Info.plist CFBundleShortVersionString '$plist_version' is not a valid release version"
+expect_build "$plist_version" "$plist_build"
 
 if [ "$failures" -ne 0 ]; then
     echo "$failures failure(s)" >&2
