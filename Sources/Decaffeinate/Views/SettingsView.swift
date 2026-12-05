@@ -53,7 +53,7 @@ struct SettingsView: View {
     static let sidebarSelectedForeground: Color = .accentText
     static let sidebarSelectionFillOpacity: Double = 0.18
     /// Ink for the small Shortcuts & Siri detail line on the About page.
-    static let aboutDetailInk: Color = .ink4
+    static let aboutDetailInk: Color = .ink3
 
     private func sidebarRow(_ item: SettingsPane) -> some View {
         let selected = pane == item

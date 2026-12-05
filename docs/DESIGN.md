@@ -11,12 +11,11 @@ and
 [`Sources/Decaffeinate/Views/WindowMetrics.swift`](../Sources/Decaffeinate/Views/WindowMetrics.swift).
 
 > **Current conformance status: in progress, not complete.**
-> Restoring `docs/DESIGN.md` repairs the missing documentation target cited by
-> `HarfAdherenceTests.swift` and `WindowMetrics.swift`; it does not change
-> product code or claim that the app already satisfies every Harf rule. Four of
-> the five lexical gates in `HarfAdherenceTests` still carry non-zero violation
-> ledgers (`12`, `28`, `4`, `9`), and additional un-gated deviations remain in
-> `Sources/Decaffeinate/Views/` (see [§5](#5-residual-violation-inventory-actual-source-at-head)).
+> Phases 2, 3, 4, 6a, 7 and 8a have landed (PRs #50–#55). Phase 5 (corner style
+> and radii), Phase 6b (the brand-green decision) and the Phase 8b preview
+> refresh remain open. The `Ledger` constants in `HarfAdherenceTests.swift` are
+> the current violation counts; [§5](#5-residual-violation-inventory-historical-snapshot)
+> is a historical snapshot.
 
 > **Historical phases note.**
 > Only **Phase 0** (`3959689`, PR #14 — CI design, localization, and screenshot
@@ -51,9 +50,10 @@ Defined in `Sources/Decaffeinate/Views/HarfTheme.swift:12-85`:
 2. **Active or healthy UI state uses `Color.positive` (teal), not brand green**
    (`HarfTheme.swift:14`, `Theme.swift:65`, `MenuRedesign.swift:825`,
    `SleepTone.color(_:)` at `MenuRedesign.swift:1066-1071`).
-3. **Brand tokens never flip between light and dark appearances**
-   (`HarfTheme.swift:15, 40-51`), whereas ink, paper, and hairline tokens resolve
-   dynamically via `NSColor(name: nil)` appearance matching (`.aqua` vs
+3. **Brand fills never flip between light and dark appearances**
+   (`harfGrey`, `harfGreen`, `greenHover`, `greenPress`, `onGreen`). The one
+   exception is `accentText`, green *text*, which is theme-aware. Ink, paper,
+   and hairline tokens also resolve dynamically via `NSColor(name: nil)` appearance matching (`.aqua` vs
    `.darkAqua`, `HarfTheme.swift:32-38`, mirroring CSS `light-dark()`).
 4. **Foreground contrast on brand green is fixed**:
    - `Color.onGreen` (`0x1A1B1D`, `grey-900`) is the **only** legal foreground
@@ -72,7 +72,9 @@ Defined in `Sources/Decaffeinate/Views/HarfTheme.swift:12-85`:
 | Ink | `ink2` | `0x4A4B4E` | `0xBBBBBE` | Secondary body copy (`:54`) |
 | Ink | `ink3` | `0x646669` | `0x939598` | Metadata/captions — WCAG AA on every paper surface (`:55`) |
 | Ink | `ink4` | `0x939598` | `0x6E7073` | Muted chrome, chevrons, inactive step numerals (`:56`) |
-| Ink | `inkDisabled` / `grey800` | `0x4A4B4E` / `0x2A2B2D` | `0x939598` / *(fixed)* | Disabled label (`:57`); primary button hover (`:58`) |
+| Ink | `inkDisabled` | `0x4A4B4E` | `0x939598` | Disabled label |
+| Ink | `grey800` | `0x2A2B2D` | *(fixed)* | Dark neutral |
+| Ink | `primaryHover` | `0x2A2B2D` | `0xBBBBBE` | Primary button hover fill under a `paper` label |
 | Surface | `paper` | `0xFFFFFF` | `0x0F1011` | Base window/popover ground (`:61`) |
 | Surface | `paper2` | `0xFAFAFA` | `0x16181A` | Raised card, sidebar, and detail ground (`:62`) |
 | Surface | `paper3` | `0xF2F2F3` | `0x1D1F22` | Active/pending card and disabled button fill (`:63`) |
@@ -133,11 +135,9 @@ The Harf structural grammar (`HarfTheme.swift:10, 113-123, 192-196` and
 - **Dynamic Type scaling:** Resizable and scrollable surfaces use
   `View.scaledFont(_:weight:design:relativeTo:)` (`ScaledSystemFont` backed by
   `@ScaledMetric`, `HarfTheme.swift:163-190`) so design sizes scale with user
-  accessibility preferences while preserving the base ladder size.
-  *Current code gap:* five `HarfFont` constants (`display = 30`, `title = 15`,
-  `lede = 15`, `micro = 11`, `codeSmall = 11` at `HarfTheme.swift:137-147`) and
-  `HarfButtonStyle.Size.large` (`14` at `HarfTheme.swift:276`) are themselves off
-  `typeLadder` and are counted in `Ledger.offLadderFontSize` ([§5.2](#52-line-by-line-lexical-hit-inventory)).
+  accessibility preferences while preserving the base ladder size. Phase 4
+  (PR #52) moved every `HarfFont` constant and `HarfButtonStyle.Size.large` onto
+  `typeLadder`; `Ledger.offLadderFontSize` is `0`.
 
 ### 1.6 Motion & Reduce Motion
 
@@ -182,7 +182,7 @@ The glare that prompted `#A4CD39` → `#7EAE3C` came primarily from `RDPrimaryBu
 `ClamshellAssistantView.swift:153`) painting the entire resting background of
 full-width primary buttons (`Sleep Now`, `Arm clamshell session`) in
 `theme.accent` (`Color.harfGreen`). That departs from `HarfTheme.swift:13, 228-230, 291`,
-where `HarfButtonStyle` `.primary` uses `Color.ink1` at rest (`grey800` on hover)
+where `HarfButtonStyle` `.primary` uses `Color.ink1` at rest (`primaryHover` on hover)
 and reserves green strictly for `:active` press (`greenPress`) and `< 5%` brand
 punctuation:
 
@@ -271,7 +271,13 @@ enforce design conformance by reading source files under
 
 ---
 
-## 5. Residual Violation Inventory (Actual Source at `HEAD`)
+## 5. Residual Violation Inventory (Historical Snapshot)
+
+> **Historical.** This inventory describes the source *before* Phase 2. Phases 2,
+> 3, 4, 6a, 7 and 8a have since landed (PRs #50–#55), so most counts, line numbers
+> and gaps below no longer apply. The `Ledger` constants in
+> `HarfAdherenceTests.swift` are the current values. Phase 5, Phase 6b and the
+> Phase 8b preview refresh remain open.
 
 > **Labeling convention (test ledger vs static source scan vs executed tests).**
 > - **Declared Test Ledger Value:** the integer constant hardcoded in

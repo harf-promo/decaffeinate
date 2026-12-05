@@ -58,7 +58,7 @@ extension Color {
     static let inkDisabled = Color(light: 0x4A4B4E, dark: 0x939598)
     static let grey800 = Color(hex: 0x2A2B2D)
     /// Primary button hover fill, under a `paper` label.
-    static let primaryHover = grey800
+    static let primaryHover = Color(light: 0x2A2B2D, dark: 0xBBBBBE)
 
     // ── Surfaces — theme-aware ──
     static let paper = Color(light: 0xFFFFFF, dark: 0x0F1011)
