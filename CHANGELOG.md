@@ -6,7 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Prepared for **v1.27.0** — on `main` since v1.26.2, awaiting tag `v1.27.0` (PRs #14–#55).
+## [1.27.0] — 2026-12-06
+
+Safer turn-end sleep, a fully localized menu and Settings, and Harf
+design-system conformance with WCAG AA contrast checks (PRs #14–#58).
 
 ### Changed
 - **Harf design-system conformance (Phases 2–4, 6a, 7)** (#49–#53, #55).
@@ -15,6 +18,9 @@ Prepared for **v1.27.0** — on `main` since v1.26.2, awaiting tag `v1.27.0` (PR
   (#52), normalized spacing and padding onto `Space.*` tokens (#53), made
   `Color.accentText` theme-aware for dark-mode Settings sidebar contrast, and
   tightened `SleepWarningHUD` to a single brand-green mark (#55).
+- **WCAG AA contrast follow-ups** (#57, #58). The primary button's hover
+  state and the About window's detail text now meet 4.5:1, and the label on
+  a pressed brand-green button is fixed white (4.51:1 in light and dark).
 - **Off-tick provenance & batched awake-time writes** (#30, #54).
   `ProcessProvenanceResolver` now runs off `AppState.tick()` (#54), and
   `AwakeTimeStore` batches disk writes instead of encoding every tick (#30).
@@ -44,6 +50,10 @@ Prepared for **v1.27.0** — on `main` since v1.26.2, awaiting tag `v1.27.0` (PR
 - **Safety rails now guard `--sleep-if-idle` and MCP `sleep_if_idle`** (#31),
   and destructive `decaffeinate://` URL verbs are gated behind an opt-in while
   preserving the call guard (#29).
+- **Process provenance no longer goes stale on a reused PID** (#58). The
+  off-tick resolver drops cached origins for processes that stopped holding
+  an assertion, and a cancelled or superseded lookup can no longer write a
+  late result back.
 - **Internal battery reading** (#28). Power telemetry now reads the internal
   battery rather than the first IOKit power source.
 - **Hook installer quoting & encoding safety** (#32, #40, #41). Shell-quotes
@@ -104,7 +114,11 @@ Prepared for **v1.27.0** — on `main` since v1.26.2, awaiting tag `v1.27.0` (PR
   tables and code-to-table coverage), `Scripts/check-l10n.sh` (the same
   localization checks without Xcode), and a `--screenshots` harness that now
   fails loudly and is rendered and uploaded by CI.
-- Release readiness: bumped `Resources/Info.plist` to `1.27.0`
+- `SourceScanner` (#58) also catches qualified `Font.<style>` /
+  `Color.secondary` spellings and multi-line indirect font-size and spacing
+  assignments, and ignores raw strings, string interpolations and nested
+  block comments.
+- Release readiness (#56): bumped `Resources/Info.plist` to `1.27.0`
   (`CFBundleVersion` `1027000`) and added `Info.plist` version-parity checks to
   `Scripts/test-release-scripts.sh`.
 - Sleep-simulation harness (#18): `SleepSimulator` drives a real `AppState`
