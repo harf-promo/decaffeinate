@@ -3,8 +3,8 @@
 # and `sha256` together on each release (the sha is printed by
 # Scripts/make-dmg.sh and published as SHA256SUMS.txt on the GitHub release).
 cask "decaffeinate" do
-  version "1.26.2"
-  sha256 "1a89c87566afee87b6e88e105247e779dff1f69fa477bd0ebdc96d6c2758042f"
+  version "1.27.0"
+  sha256 "a86f5894eedd9e60b313ecf908bcd3db24acf36f70af4c751f4f3ff5226a840c"
 
   url "https://github.com/harf-promo/decaffeinate/releases/download/v#{version}/Decaffeinate-#{version}.dmg"
   name "Decaffeinate"
